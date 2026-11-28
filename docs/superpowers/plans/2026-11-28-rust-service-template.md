@@ -65,13 +65,13 @@
 
 **Interfaces:**
 - Consumes: generated package/service inputs from Task 1.
-- Produces: `Config::load() -> Result<Config, ConfigError>`, health routes `/health/live` and `/health/ready`, generated `/openapi.json`, and graceful shutdown on SIGINT/SIGTERM.
+- Produces: `Config::load() -> Result<Config, ConfigError>`, `/health/live`, generated `/openapi.json`, and graceful shutdown on SIGINT/SIGTERM. Task 4 adds dependency-aware `/health/ready`.
 
-- [ ] Write tests for required OTLP endpoint, Figment environment/profile precedence, secret-free error output, liveness response, and readiness behavior when dependencies are unavailable.
+- [ ] Write tests for required OTLP endpoint, Figment environment/profile precedence, secret-free error output, and liveness response.
 - [ ] Run the targeted tests; confirm they fail before implementation.
 - [ ] Implement Figment profiles plus environment overrides; reject missing required collector endpoint without printing secret values.
 - [ ] Initialize OpenTelemetry traces/metrics over OTLP; flush and shut down providers during graceful shutdown.
-- [ ] Add Utoipa OpenAPI generation and health routes; readiness reports dependency status without exposing credentials.
+- [ ] Add Utoipa OpenAPI generation and the liveness route; readiness probes are wired when PostgreSQL and RabbitMQ are added in Tasks 3–4.
 - [ ] Run `cargo fmt --all -- --check`, `cargo clippy --all-targets --locked -- -D warnings`, and the targeted test files.
 
 ---
@@ -112,14 +112,17 @@
 - Modify: `src/application/outbox_dispatch.rs`
 - Modify: `src/startup.rs`
 - Modify: `Cargo.toml`
+- Modify: `src/http/health.rs`
+- Modify: `tests/health.rs`
 
 **Interfaces:**
 - Consumes: outbox/inbox repositories from Task 3 and message handler port from this task.
-- Produces: Lapin publisher confirms, an outbox dispatcher, idempotent consumer flow, bounded retry/dead-letter routing, and explicit redrive operation.
+- Produces: Lapin publisher confirms, an outbox dispatcher, idempotent consumer flow, bounded retry/dead-letter routing, explicit redrive, and dependency-aware readiness.
 
-- [ ] Write Testcontainers tests for publish confirmation before marking outbox sent, duplicate delivery, transient retry, terminal dead-letter, process recovery, and redrive of a dead-lettered message.
+- [ ] Write Testcontainers tests for publish confirmation before marking outbox sent, duplicate delivery, transient retry, terminal dead-letter, process recovery, and redrive of a dead-lettered message; add health tests for readiness with both dependencies healthy and each dependency unavailable.
 - [ ] Run the targeted integration tests; confirm the expected paths fail before adapter implementation.
 - [ ] Implement publisher and consumer adapters; acknowledge a message only after the inbox/domain transaction commits.
+- [ ] Wire `/health/ready` to the PostgreSQL pool and RabbitMQ connection; return 503 while either required dependency is unavailable, without exposing credentials.
 - [ ] Bound retries and route exhausted messages to a durable dead-letter queue; expose redrive as a separate explicit operation rather than automatic infinite retries.
 - [ ] Run `cargo test --locked --test rabbitmq_messaging`; verify redrive does not bypass idempotency and no message is marked sent before broker confirmation.
 
@@ -130,7 +133,6 @@
 **Files:**
 - Create: `proto/service/v1/events.proto`
 - Create: `buf.yaml`
-- Create: `buf.gen.yaml`
 - Create: `build.rs`
 - Create: `src/contracts/mod.rs`
 - Create: `arch-lint.toml` — DDD scopes and allowed hexagonal-layer dependencies
@@ -144,7 +146,7 @@
 - Produces: generated Protobuf types, OpenAPI and Protobuf compatibility commands, and a deterministic architecture check that exits nonzero on boundary violations or analyzer errors.
 
 - [ ] Add a Protobuf event schema with reserved-number/name guidance and run Buf lint plus `WIRE_JSON` breaking checks.
-- [ ] Generate prost Rust types from Buf output in the build; ensure generated code is not hand-edited.
+- [ ] Generate Rust types with the pinned `prost-build` dependency from `build.rs`; use Buf CLI only for schema lint and backward-compatibility checks. Keep generated output in Cargo's build output and never hand-edit it.
 - [ ] Add OpenAPI generation and pinned `oasdiff` compatibility check against the previous published contract fixture.
 - [ ] Configure hexagonal module boundaries: domain/application may depend only inward; inbound/outbound adapters may depend on application/domain; domain cannot import SQLx, Lapin, Axum, Figment, or OpenTelemetry.
 - [ ] Add a fixture with an intentionally invalid dependency edge and prove `scripts/check-architecture` fails; verify the clean generated service passes.
