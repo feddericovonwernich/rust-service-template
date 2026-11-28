@@ -18,7 +18,7 @@ The reusable workflow repository must be implemented first. This roadmap is the 
 - [ ] Add Axum/Tokio HTTP runtime, liveness/readiness, Figment configuration, OTLP traces/metrics, graceful shutdown, and Utoipa OpenAPI.
 - [ ] Add SQLx/PostgreSQL connection, migrations, health integration, and transactional outbox/inbox.
 - [ ] Add Lapin/RabbitMQ publisher and consumer with at-least-once delivery, idempotency, retry, dead-letter, recovery, and explicit redrive.
-- [ ] Add Protobuf schemas, Buf configuration/generation, prost build integration, and WIRE_JSON compatibility checks.
+- [ ] Add Protobuf schemas, Buf lint/breaking configuration, `prost-build` integration, and `WIRE_JSON` compatibility checks.
 - [ ] Add `oasdiff` HTTP compatibility checks and the selected architecture-linter configuration/script.
 
 ## Phase 3 — Factory quality and packaging
@@ -26,7 +26,7 @@ The reusable workflow repository must be implemented first. This roadmap is the 
 - [ ] Add deterministic unit/integration/failure-path tests with Testcontainers for PostgreSQL and RabbitMQ.
 - [ ] Prove duplicate-message handling, outbox/inbox atomicity, retry, dead-letter, recovery, and redrive behavior.
 - [ ] Add shared quality-workflow caller and pre-commit bootstrap that fetches the central script from `main` on every invocation and fails closed.
-- [ ] Add OCI Dockerfile and branch/main publication callers; no deployment manifests or orchestration.
+- [ ] Add OCI Dockerfile and branch/main publication callers; no deployment manifests or orchestration. Enable GitHub template-repository mode after local generation and smoke verification.
 - [ ] Generate a standalone fixture service locally and verify format, compile, tests, contracts, architecture, coverage >80%, mutation >=80%, image smoke test, and evidence.
 - [ ] Review all machine-readable verification evidence before using this template for business services.
 

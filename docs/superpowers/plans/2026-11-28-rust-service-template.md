@@ -176,4 +176,5 @@
 - [ ] Generate a fresh fixture service locally and run `scripts/verify-template`: format, check/build, clippy, unit/integration tests, contract checks, architecture, coverage >80%, mutation >=80%, SBOM/security checks, image build, and smoke test.
 - [ ] Run `cargo fmt --all -- --check`, `cargo check --locked`, `cargo build --locked --release`, `cargo clippy --all-targets --locked -- -D warnings`, and `cargo test --locked` on the generated fixture.
 - [ ] Verify failed central fetch stops pre-commit and a successful fetch runs the same central gate used by CI.
+- [ ] After the local fixture passes generation and smoke verification, enable GitHub template-repository mode; keep the repository private.
 - [ ] Update `docs/ROADMAP.md` only when verification evidence exists; do not publish a business-service image.
