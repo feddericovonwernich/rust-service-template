@@ -21,7 +21,7 @@
 - OpenTelemetry traces and metrics use OTLP and a required configured collector endpoint.
 - Utoipa generates OpenAPI. Protobuf + Buf generate Rust message types with prost. Buf compatibility is `WIRE_JSON`; numbers/names are never reused. HTTP/message contracts are backward-compatible by default; breaking changes require a new version/type.
 - Coverage is strictly above 80%; mutation score is at least 80%.
-- Dependency/image scans fail on HIGH/CRITICAL. Allow MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0; unknown and strong-copyleft licenses require explicit expiring exceptions.
+- Dependency/image scans fail on HIGH/CRITICAL. Allow MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0; unknown and strong-copyleft licenses require explicit expiring exceptions. A PR changing `.quality-exceptions.json` requires owner approval on the latest PR head; ordinary code PRs remain automated. Local pre-commit validates schema/expiry only.
 - Central reusable workflows are referenced at `@main`; pre-commit fetches the central quality gate from `main` every run and fails closed on fetch failure.
 - Images are `ghcr.io/feddericovonwernich/<service-repo>`. Main publishes `main` + SHA; branch dispatch publishes branch slug + SHA and never `main`.
 - No UI, business workflow, deployment manifests, orchestration, or cloud deployment configuration.
@@ -168,10 +168,10 @@
 
 **Interfaces:**
 - Consumes: public central workflow repository and all checks from Tasks 1–5.
-- Produces: thin workflow callers at `@main`; pre-commit fetches and runs central `scripts/quality-gate` every time; generated repository can build a smoke-testable OCI image.
+- Produces: thin workflow callers at `@main`; pre-commit fetches and runs central `scripts/quality-gate` every time; PR CI verifies owner approval only when `.quality-exceptions.json` changes; generated repository builds a smoke-testable OCI image.
 
-- [ ] Add PR caller for central `quality.yml` only; add main/dispatch caller for central `publish-image.yml`; grant no package-write permission in PR workflow.
-- [ ] Implement pre-commit bootstrap with `curl -fsSL` from the public central `main` URL; fail closed on network/download or quality-gate errors, with no stale local fallback.
+- [ ] Add PR caller for central `quality.yml` only; require the central quality status check and PR-only `main` rules for generated services; only exception-file changes require owner approval, and PR jobs receive no package-write permission.
+- [ ] Implement pre-commit bootstrap with `curl -fsSL` from the public central `main` URL; fail closed on network/download or quality-gate errors, with no stale local fallback. Locally validate exception schema/expiry; GitHub approval verification runs only in PR CI.
 - [ ] Add a multi-stage OCI Dockerfile that builds the locked release binary and runs as a non-root user; include no deployment configuration.
 - [ ] Generate a fresh fixture service locally and run `scripts/verify-template`: format, check/build, clippy, unit/integration tests, contract checks, architecture, coverage >80%, mutation >=80%, SBOM/security checks, image build, and smoke test.
 - [ ] Run `cargo fmt --all -- --check`, `cargo check --locked`, `cargo build --locked --release`, `cargo clippy --all-targets --locked -- -D warnings`, and `cargo test --locked` on the generated fixture.

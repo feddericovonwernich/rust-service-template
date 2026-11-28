@@ -25,7 +25,7 @@ The reusable workflow repository must be implemented first. This roadmap is the 
 
 - [ ] Add deterministic unit/integration/failure-path tests with Testcontainers for PostgreSQL and RabbitMQ.
 - [ ] Prove duplicate-message handling, outbox/inbox atomicity, retry, dead-letter, recovery, and redrive behavior.
-- [ ] Add shared quality-workflow caller and pre-commit bootstrap that fetches the central script from `main` on every invocation and fails closed.
+- [ ] Add shared quality-workflow caller and pre-commit bootstrap that fetches the central script from `main` on every invocation and fails closed; verify owner approval only for PRs changing `.quality-exceptions.json`.
 - [ ] Add OCI Dockerfile and branch/main publication callers; no deployment manifests or orchestration. Enable GitHub template-repository mode after local generation and smoke verification.
 - [ ] Generate a standalone fixture service locally and verify format, compile, tests, contracts, architecture, coverage >80%, mutation >=80%, image smoke test, and evidence.
 - [ ] Review all machine-readable verification evidence before using this template for business services.
