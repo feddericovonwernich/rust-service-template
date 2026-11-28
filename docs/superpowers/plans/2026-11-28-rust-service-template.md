@@ -1,0 +1,177 @@
+# Rust Service Template Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task. Steps use checkbox syntax for tracking.
+
+**Goal:** Build a private `cargo-generate` template that creates a standalone, quality-gated Rust service with PostgreSQL, RabbitMQ, OpenAPI/Protobuf contracts, and hexagonal boundaries.
+
+**Architecture:** Each generated repository is one DDD bounded context and one Cargo package. Domain/application modules contain no infrastructure dependencies; Axum, SQLx, Lapin, and telemetry are adapters composed at startup. Outbox/inbox records and domain writes share PostgreSQL transactions; messaging is at-least-once and consumers are idempotent.
+
+**Tech Stack:** Rust stable, Axum/Tokio, Figment, SQLx/PostgreSQL, Lapin/RabbitMQ, OpenTelemetry OTLP, Utoipa, Protobuf/Buf/prost, cargo-generate, Testcontainers, central GitHub Actions workflows.
+
+**Spec:** `../DESIGN.md`; central quality policy: `https://github.com/feddericovonwernich/rust-service-workflows/blob/main/docs/QUALITY-POLICY.md`.
+
+## Global Constraints
+
+- One standalone repository and one DDD bounded context per service; no shared Cargo workspace or cross-service source dependency.
+- Hexagonal architecture: domain/application must not depend on adapters or infrastructure; architecture violations and analyzer failures fail CI/pre-commit.
+- PostgreSQL only for v1. SQLx migrations are committed. RabbitMQ uses Lapin.
+- Delivery is at least once; consumers are idempotent. Transactional outbox and inbox share a transaction with domain writes. Do not claim exactly-once delivery.
+- Retry, dead-letter, recovery, and explicit redrive paths must be tested.
+- Figment profiles/environment variables configure runtime; secrets are never committed.
+- OpenTelemetry traces and metrics use OTLP and a required configured collector endpoint.
+- Utoipa generates OpenAPI. Protobuf + Buf generate Rust message types with prost. Buf compatibility is `WIRE_JSON`; numbers/names are never reused. HTTP/message contracts are backward-compatible by default; breaking changes require a new version/type.
+- Coverage is strictly above 80%; mutation score is at least 80%.
+- Dependency/image scans fail on HIGH/CRITICAL. Allow MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0; unknown and strong-copyleft licenses require explicit expiring exceptions.
+- Central reusable workflows are referenced at `@main`; pre-commit fetches the central quality gate from `main` every run and fails closed on fetch failure.
+- Images are `ghcr.io/feddericovonwernich/<service-repo>`. Main publishes `main` + SHA; branch dispatch publishes branch slug + SHA and never `main`.
+- No UI, business workflow, deployment manifests, orchestration, or cloud deployment configuration.
+
+---
+
+### Task 1: Pin toolchain and create the cargo-generate skeleton
+
+**Files:**
+- Create: `cargo-generate.toml`
+- Create: `rust-toolchain.toml`
+- Create: `Cargo.toml`
+- Create: `.gitignore`
+- Create: `src/main.rs`
+- Modify: `README.md`
+- Modify: `docs/DESIGN.md`
+
+**Interfaces:**
+- Produces: a generated single-package service with stable service-name substitutions and a committed lockfile; all crate/tool versions are recorded and pinned.
+
+- [ ] Select current compatible stable Rust/crate/tool versions for Axum, Tokio, Figment, SQLx, Lapin, OpenTelemetry, Utoipa, prost, Buf, coverage, mutation, architecture, and Testcontainers; record exact pins in manifest/toolchain/config.
+- [ ] Define the minimal template manifest and service inputs (`service_name`, `service_slug`, `repository_owner`) using `cargo-generate`'s native template variables.
+- [ ] Add a minimal generated `main` that parses configuration and starts the Tokio runtime; do not add a service framework abstraction.
+- [ ] Generate a local fixture with service name `inventory-api`; verify names replace consistently and the generated directory is a standalone Cargo package.
+- [ ] Run `cargo fmt --all -- --check`, `cargo check --locked`, and `cargo test --locked` in the fixture; commit the generated `Cargo.lock`.
+
+---
+
+### Task 2: Add configuration, HTTP health, OpenAPI, telemetry, and shutdown
+
+**Files:**
+- Create: `src/config.rs`
+- Create: `src/http/health.rs`
+- Create: `src/http/mod.rs`
+- Create: `src/telemetry.rs`
+- Create: `src/startup.rs`
+- Create: `tests/config.rs`
+- Create: `tests/health.rs`
+- Modify: `src/main.rs`
+- Modify: `Cargo.toml`
+
+**Interfaces:**
+- Consumes: generated package/service inputs from Task 1.
+- Produces: `Config::load() -> Result<Config, ConfigError>`, health routes `/health/live` and `/health/ready`, generated `/openapi.json`, and graceful shutdown on SIGINT/SIGTERM.
+
+- [ ] Write tests for required OTLP endpoint, Figment environment/profile precedence, secret-free error output, liveness response, and readiness behavior when dependencies are unavailable.
+- [ ] Run the targeted tests; confirm they fail before implementation.
+- [ ] Implement Figment profiles plus environment overrides; reject missing required collector endpoint without printing secret values.
+- [ ] Initialize OpenTelemetry traces/metrics over OTLP; flush and shut down providers during graceful shutdown.
+- [ ] Add Utoipa OpenAPI generation and health routes; readiness reports dependency status without exposing credentials.
+- [ ] Run `cargo fmt --all -- --check`, `cargo clippy --all-targets --locked -- -D warnings`, and the targeted test files.
+
+---
+
+### Task 3: Add PostgreSQL migrations and transactional outbox/inbox
+
+**Files:**
+- Create: `migrations/0001_service_messaging.sql`
+- Create: `src/adapters/outbound/postgres/mod.rs`
+- Create: `src/adapters/outbound/postgres/outbox.rs`
+- Create: `src/adapters/outbound/postgres/inbox.rs`
+- Create: `src/application/outbox_dispatch.rs`
+- Create: `tests/postgres_messaging.rs`
+- Modify: `src/config.rs`
+- Modify: `src/startup.rs`
+- Modify: `Cargo.toml`
+
+**Interfaces:**
+- Consumes: `Config` and startup lifecycle from Task 2.
+- Produces: SQLx PostgreSQL pool/migration wiring; `OutboxStore` persists a message in the caller's transaction; inbox claim/commit prevents duplicate business effects within one transaction.
+
+- [ ] Write Testcontainers tests that prove outbox insert rolls back with domain changes, successful transaction persists both, inbox duplicate IDs cause one business effect, and migrations run from a clean database.
+- [ ] Run the targeted integration tests; confirm they fail before implementation.
+- [ ] Implement migrations and SQLx repositories with constraints for unique message IDs and pending/sent outbox state.
+- [ ] Ensure outbox persistence and inbox claim use the caller's `sqlx::Transaction`; never open a separate transaction inside these adapters.
+- [ ] Run `cargo test --locked --test postgres_messaging` and inspect the transaction tests' database assertions.
+
+---
+
+### Task 4: Add RabbitMQ adapters and recovery paths
+
+**Files:**
+- Create: `src/adapters/outbound/rabbitmq/mod.rs`
+- Create: `src/adapters/inbound/messaging/consumer.rs`
+- Create: `src/adapters/inbound/messaging/mod.rs`
+- Create: `src/application/message_handler.rs`
+- Create: `tests/rabbitmq_messaging.rs`
+- Modify: `src/application/outbox_dispatch.rs`
+- Modify: `src/startup.rs`
+- Modify: `Cargo.toml`
+
+**Interfaces:**
+- Consumes: outbox/inbox repositories from Task 3 and message handler port from this task.
+- Produces: Lapin publisher confirms, an outbox dispatcher, idempotent consumer flow, bounded retry/dead-letter routing, and explicit redrive operation.
+
+- [ ] Write Testcontainers tests for publish confirmation before marking outbox sent, duplicate delivery, transient retry, terminal dead-letter, process recovery, and redrive of a dead-lettered message.
+- [ ] Run the targeted integration tests; confirm the expected paths fail before adapter implementation.
+- [ ] Implement publisher and consumer adapters; acknowledge a message only after the inbox/domain transaction commits.
+- [ ] Bound retries and route exhausted messages to a durable dead-letter queue; expose redrive as a separate explicit operation rather than automatic infinite retries.
+- [ ] Run `cargo test --locked --test rabbitmq_messaging`; verify redrive does not bypass idempotency and no message is marked sent before broker confirmation.
+
+---
+
+### Task 5: Add contracts and architecture enforcement
+
+**Files:**
+- Create: `proto/service/v1/events.proto`
+- Create: `buf.yaml`
+- Create: `buf.gen.yaml`
+- Create: `build.rs`
+- Create: `src/contracts/mod.rs`
+- Create: `arch-lint.toml` — DDD scopes and allowed hexagonal-layer dependencies
+- Create: `scripts/check-architecture`
+- Create: `tests/contracts.rs`
+- Modify: `Cargo.toml`
+- Modify: `docs/DESIGN.md`
+
+**Interfaces:**
+- Consumes: generated Rust package and module layout from prior tasks.
+- Produces: generated Protobuf types, OpenAPI and Protobuf compatibility commands, and a deterministic architecture check that exits nonzero on boundary violations or analyzer errors.
+
+- [ ] Add a Protobuf event schema with reserved-number/name guidance and run Buf lint plus `WIRE_JSON` breaking checks.
+- [ ] Generate prost Rust types from Buf output in the build; ensure generated code is not hand-edited.
+- [ ] Add OpenAPI generation and pinned `oasdiff` compatibility check against the previous published contract fixture.
+- [ ] Configure hexagonal module boundaries: domain/application may depend only inward; inbound/outbound adapters may depend on application/domain; domain cannot import SQLx, Lapin, Axum, Figment, or OpenTelemetry.
+- [ ] Add a fixture with an intentionally invalid dependency edge and prove `scripts/check-architecture` fails; verify the clean generated service passes.
+- [ ] Run Buf lint/breaking checks, OpenAPI diff tests, and architecture script against clean and invalid fixtures.
+
+---
+
+### Task 6: Wire central quality/pre-commit workflows and package the service
+
+**Files:**
+- Create: `.githooks/pre-commit`
+- Create: `.github/workflows/quality.yml`
+- Create: `.github/workflows/publish-image.yml`
+- Create: `Dockerfile`
+- Create: `.dockerignore`
+- Create: `scripts/verify-template`
+- Modify: `README.md`
+- Modify: `cargo-generate.toml`
+
+**Interfaces:**
+- Consumes: public central workflow repository and all checks from Tasks 1–5.
+- Produces: thin workflow callers at `@main`; pre-commit fetches and runs central `scripts/quality-gate` every time; generated repository can build a smoke-testable OCI image.
+
+- [ ] Add PR caller for central `quality.yml` only; add main/dispatch caller for central `publish-image.yml`; grant no package-write permission in PR workflow.
+- [ ] Implement pre-commit bootstrap with `curl -fsSL` from the public central `main` URL; fail closed on network/download or quality-gate errors, with no stale local fallback.
+- [ ] Add a multi-stage OCI Dockerfile that builds the locked release binary and runs as a non-root user; include no deployment configuration.
+- [ ] Generate a fresh fixture service locally and run `scripts/verify-template`: format, check/build, clippy, unit/integration tests, contract checks, architecture, coverage >80%, mutation >=80%, SBOM/security checks, image build, and smoke test.
+- [ ] Run `cargo fmt --all -- --check`, `cargo check --locked`, `cargo build --locked --release`, `cargo clippy --all-targets --locked -- -D warnings`, and `cargo test --locked` on the generated fixture.
+- [ ] Verify failed central fetch stops pre-commit and a successful fetch runs the same central gate used by CI.
+- [ ] Update `docs/ROADMAP.md` only when verification evidence exists; do not publish a business-service image.
