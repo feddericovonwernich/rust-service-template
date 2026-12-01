@@ -6,7 +6,7 @@ log=target/quality/unit_tests.log
 for target in postgres_messaging rabbitmq_messaging; do
   awk -v target="$target" '
     $0 ~ "Running tests/" target "\\.rs" { checking = 1; next }
-    checking && /^Running tests\// { exit 1 }
+    checking && /^[[:space:]]*Running tests\// { exit 1 }
     checking && /test result: ok\. [1-9][0-9]* passed/ { found = 1; exit }
     END { exit found ? 0 : 1 }
   ' "$log" || { echo "missing passing $target evidence" >&2; exit 1; }
