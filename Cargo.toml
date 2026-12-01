@@ -8,8 +8,17 @@ repository = "https://github.com/{{ repository_owner }}/{{ service_slug }}"
 publish = false
 
 [dependencies]
-figment = { version = "=0.10.19", features = ["env"] }
-tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread"] }
+axum = "=0.8.9"
+figment = { version = "=0.10.19", features = ["env", "toml"] }
+opentelemetry = "=0.33.1"
+opentelemetry-otlp = "=0.33.0"
+opentelemetry_sdk = "=0.33.0"
+serde = { version = "=1.0.229", features = ["derive"] }
+tokio = { version = "=1.54.1", features = ["macros", "net", "rt-multi-thread", "signal"] }
+utoipa = { version = "=6.0.0", features = ["axum_extras"] }
+
+[dev-dependencies]
+tower = "=0.5.3"
 
 [package.metadata.rust-service-template.runtime-pins]
 axum = "0.8.9"
