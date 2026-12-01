@@ -35,7 +35,7 @@ Use hexagonal architecture with explicit domain, application, inbound adapter, o
 
 ## Pinned versions
 
-All versions below were current stable releases on 2026-11-28. The crate registries record a Rust version no higher than the pinned Rust 1.100.0 toolchain; the generated fixture verifies the active dependencies with that toolchain.
+All versions below were current stable releases on 2026-11-28. Where crates.io declares a `rust_version`, it is no higher than the pinned Rust 1.100.0 toolchain; Figment and cargo-generate declare no MSRV. Separately, the generated fixture verifies its active Figment/Tokio dependencies with that toolchain.
 
 | Component | Exact pin | Primary source |
 | --- | --- | --- |
@@ -53,7 +53,7 @@ All versions below were current stable releases on 2026-11-28. The crate registr
 | Buf | 1.75.0 | [release](https://github.com/bufbuild/buf/releases/tag/v1.75.0) |
 | arch-lint | 0.11.0 | [crates.io](https://crates.io/crates/arch-lint/0.11.0) |
 
-`cargo-llvm-cov` 0.9.2 and `cargo-mutants` 27.1.0 are pinned by the authoritative [central quality policy](https://github.com/feddericovonwernich/rust-service-workflows/blob/main/docs/QUALITY-POLICY.md).
+`cargo-llvm-cov` [0.9.2](https://github.com/taiki-e/cargo-llvm-cov/releases/tag/v0.9.2) and `cargo-mutants` [27.1.0](https://github.com/sourcefrog/cargo-mutants/releases/tag/v27.1.0) are pinned to their upstream releases.
 
 
 ## Quality and artifact policy
