@@ -18,7 +18,7 @@ fn with_environment(test: impl FnOnce()) {
     ];
     let saved = keys
         .iter()
-        .map(|key| (*key, env::var(key).ok()))
+        .map(|key| (*key, env::var_os(key)))
         .collect::<Vec<_>>();
 
     for key in keys {
