@@ -6,11 +6,7 @@ fixture_parent=${1:-"$root/target/template-fixture"}
 service="$fixture_parent/inventory-api"
 central=$(mktemp -d)
 container=
-cleanup() {
-  [[ -z $container ]] || docker rm --force "$container" >/dev/null 2>&1 || true
-  rm -rf "$central"
-}
-trap cleanup EXIT
+trap '[[ -z $container ]] || docker rm --force "$container" >/dev/null 2>&1 || true; rm -rf "$central"' EXIT
 
 rm -rf "$fixture_parent"
 cargo generate --path "$root" --destination "$fixture_parent" --name inventory-api \
