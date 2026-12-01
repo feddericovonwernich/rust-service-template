@@ -1,7 +1,7 @@
 CREATE TABLE outbox_messages (
     message_id TEXT PRIMARY KEY,
     topic TEXT NOT NULL,
-    payload TEXT NOT NULL,
+    payload BYTEA NOT NULL,
     state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'sent')),
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     sent_at TIMESTAMPTZ,

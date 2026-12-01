@@ -15,6 +15,10 @@ pub fn router(readiness: health::Readiness) -> Router {
         .with_state(readiness)
 }
 
+pub fn openapi_document() -> utoipa::openapi::OpenApi {
+    ApiDoc::openapi()
+}
+
 async fn openapi() -> Json<utoipa::openapi::OpenApi> {
-    Json(ApiDoc::openapi())
+    Json(openapi_document())
 }

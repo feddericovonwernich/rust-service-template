@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+command -v arch-lint >/dev/null || { echo "arch-lint 0.11.0 is required" >&2; exit 1; }
+arch-lint check . --config arch-lint.toml
+if arch-lint check tests/fixtures/architecture-invalid --config tests/fixtures/architecture-invalid/arch-lint.toml; then
+  echo "invalid architecture fixture unexpectedly passed" >&2
+  exit 1
+fi

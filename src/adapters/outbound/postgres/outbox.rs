@@ -10,7 +10,7 @@ impl OutboxStore {
         transaction: &mut Transaction<'_, Postgres>,
         message_id: &str,
         topic: &str,
-        payload: &str,
+        payload: &[u8],
     ) -> Result<(), sqlx::Error> {
         sqlx::query("INSERT INTO outbox_messages (message_id, topic, payload) VALUES ($1, $2, $3)")
             .bind(message_id)
@@ -44,7 +44,7 @@ impl OutboxStore {
         D: OutboxDispatcher,
         D::Error: Error + Send + Sync + 'static,
     {
-        let message = sqlx::query_as::<_, (String, String, String)>(
+        let message = sqlx::query_as::<_, (String, String, Vec<u8>)>(
             "SELECT message_id, topic, payload
              FROM outbox_messages
              WHERE state = 'pending'

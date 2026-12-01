@@ -75,7 +75,7 @@ async fn outbox_and_domain_effect_roll_back_together() {
         .execute(&mut *transaction)
         .await
         .expect("domain effect recorded");
-    OutboxStore::persist(&mut transaction, "rolled-back", "orders", "{}")
+    OutboxStore::persist(&mut transaction, "rolled-back", "orders", b"{}")
         .await
         .expect("outbox message recorded");
     transaction
@@ -106,7 +106,7 @@ async fn outbox_and_domain_effect_commit_together() {
         .execute(&mut *transaction)
         .await
         .expect("domain effect recorded");
-    OutboxStore::persist(&mut transaction, "committed", "orders", "{}")
+    OutboxStore::persist(&mut transaction, "committed", "orders", b"{}")
         .await
         .expect("outbox message recorded");
     transaction.commit().await.expect("transaction commits");

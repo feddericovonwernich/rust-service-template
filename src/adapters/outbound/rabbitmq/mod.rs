@@ -24,7 +24,6 @@ pub enum RabbitMqError {
     UnroutableMessage,
     MissingMessageId,
     MissingTopic,
-    InvalidPayload,
 }
 
 impl fmt::Display for RabbitMqError {
@@ -35,7 +34,6 @@ impl fmt::Display for RabbitMqError {
             Self::UnroutableMessage => formatter.write_str("broker returned an unroutable message"),
             Self::MissingMessageId => formatter.write_str("message is missing an ID"),
             Self::MissingTopic => formatter.write_str("message is missing a topic"),
-            Self::InvalidPayload => formatter.write_str("message payload is not UTF-8"),
         }
     }
 }
@@ -202,7 +200,7 @@ impl RabbitMqPublisher {
             .with_message_id(ShortString::from(message.message_id.as_str()))
             .with_type(ShortString::from(message.topic.as_str()))
             .with_headers(retry_headers(retry_count));
-        self.publish_raw_to_queue(queue, message.payload.as_bytes(), properties)
+        self.publish_raw_to_queue(queue, &message.payload, properties)
             .await
     }
 
@@ -285,6 +283,6 @@ pub(crate) fn outbox_message(
             .as_ref()
             .ok_or(RabbitMqError::MissingTopic)?
             .to_string(),
-        payload: String::from_utf8(payload.to_vec()).map_err(|_| RabbitMqError::InvalidPayload)?,
+        payload: payload.to_vec(),
     })
 }

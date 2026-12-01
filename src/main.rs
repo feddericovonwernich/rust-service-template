@@ -1,4 +1,5 @@
 mod config;
+mod contracts;
 mod http;
 mod startup;
 mod telemetry;

@@ -29,8 +29,8 @@ Use hexagonal architecture with explicit domain, application, inbound adapter, o
 - Figment profiles/environment variables configure service settings; secrets are supplied through environment/runtime injection, never committed.
 - Liveness and readiness endpoints; readiness checks required dependencies without exposing secrets.
 - OpenTelemetry traces and metrics exported over OTLP to a configured collector endpoint.
-- Utoipa generates OpenAPI from Axum handlers/types; `oasdiff` checks published HTTP contract compatibility.
-- Protobuf plus Buf define asynchronous message contracts; generate Rust types using the pinned prost toolchain. Buf uses `WIRE_JSON` compatibility checks. Field numbers/names are never reused.
+- Utoipa generates OpenAPI from Axum handlers/types; pinned `oasdiff` checks compatibility against the previous published fixture.
+- Protobuf plus Buf define asynchronous message contracts; generate Rust types using the pinned prost toolchain. Buf uses `WIRE_JSON` compatibility checks. Field numbers/names are never reused. Message transport carries opaque `Vec<u8>` payloads (`BYTEA` in PostgreSQL) so Protobuf wire bytes are never interpreted as UTF-8.
 - HTTP and message contracts are backward-compatible by default; additive optional fields are allowed. Breaking changes require a new version/type.
 
 ## Pinned versions
@@ -52,6 +52,7 @@ All versions below were current stable releases on 2026-11-28. Where crates.io d
 | cargo-generate | 0.26.0 | [crates.io](https://crates.io/crates/cargo-generate/0.26.0) |
 | Buf | 1.75.0 | [release](https://github.com/bufbuild/buf/releases/tag/v1.75.0) |
 | arch-lint | 0.11.0 | [crates.io](https://crates.io/crates/arch-lint/0.11.0) |
+| oasdiff | 1.41.0 | [release](https://github.com/oasdiff/oasdiff/releases/tag/v1.41.0) |
 
 `cargo-llvm-cov` [0.9.2](https://github.com/taiki-e/cargo-llvm-cov/releases/tag/v0.9.2) and `cargo-mutants` [27.1.0](https://github.com/sourcefrog/cargo-mutants/releases/tag/v27.1.0) are pinned to their upstream releases.
 

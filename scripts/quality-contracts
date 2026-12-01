@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p target/quality
+command -v buf >/dev/null || { echo "buf 1.75.0 is required" >&2; exit 1; }
+command -v oasdiff >/dev/null || { echo "oasdiff 1.41.0 is required" >&2; exit 1; }
+[[ "$(oasdiff version)" == *"1.41.0"* ]] || { echo "oasdiff 1.41.0 is required" >&2; exit 1; }
+buf lint
+buf breaking proto --against tests/fixtures/contracts/proto --error-format json > target/quality/buf-breaking.json
+cargo test --locked --test contracts
+oasdiff breaking -o ERR -- tests/fixtures/openapi/previous.json target/quality/openapi.json > target/quality/oasdiff.log
+printf '%s\n' '{"status":"passed","summary":"Buf WIRE_JSON and OpenAPI compatibility checks passed","artifacts":["target/quality/buf-breaking.json","target/quality/oasdiff.log"]}' > target/quality/contracts.json

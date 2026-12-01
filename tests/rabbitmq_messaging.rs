@@ -13,7 +13,10 @@ use std::{
     error::Error,
     fmt,
     future::Future,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 use lapin::BasicProperties;
@@ -115,7 +118,7 @@ impl OutboxDispatcher for UnroutableDispatcher {
             self.publisher
                 .publish_raw_to_queue(
                     "service.messages.missing",
-                    message.payload.as_bytes(),
+                    &message.payload,
                     BasicProperties::default(),
                 )
                 .await
@@ -210,6 +213,57 @@ where
     }
 }
 
+struct PayloadHandler {
+    payloads: Mutex<Vec<Vec<u8>>>,
+    failures_before_success: usize,
+    attempts: AtomicUsize,
+}
+
+impl PayloadHandler {
+    fn failing() -> Self {
+        Self {
+            payloads: Mutex::new(Vec::new()),
+            failures_before_success: usize::MAX,
+            attempts: AtomicUsize::new(0),
+        }
+    }
+
+    fn succeeding() -> Self {
+        Self {
+            payloads: Mutex::new(Vec::new()),
+            failures_before_success: 0,
+            attempts: AtomicUsize::new(0),
+        }
+    }
+}
+
+impl<U> MessageHandler<U> for PayloadHandler
+where
+    U: MessageUnitOfWork,
+{
+    type Error = HandlerError;
+
+    fn handle(
+        &self,
+        message: &IncomingMessage,
+        _unit_of_work: &mut U,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send {
+        self.payloads
+            .lock()
+            .expect("payload collection is available")
+            .push(message.payload.clone());
+        let attempt = self.attempts.fetch_add(1, Ordering::SeqCst);
+        let failures_before_success = self.failures_before_success;
+        async move {
+            if attempt < failures_before_success {
+                Err(HandlerError)
+            } else {
+                Ok(())
+            }
+        }
+    }
+}
+
 async fn outbox_state(pool: &PgPool, message_id: &str) -> String {
     sqlx::query_scalar("SELECT state FROM outbox_messages WHERE message_id = $1")
         .bind(message_id)
@@ -229,7 +283,7 @@ async fn inbox_count(pool: &PgPool) -> i64 {
 async fn rejected_publish_leaves_the_outbox_message_pending() {
     let (pool, _database) = pool().await;
     let mut transaction = pool.begin().await.expect("transaction starts");
-    OutboxStore::persist(&mut transaction, "outbox-rejected", "orders", "{}")
+    OutboxStore::persist(&mut transaction, "outbox-rejected", "orders", b"{}")
         .await
         .expect("outbox message persists");
     transaction.commit().await.expect("seed commits");
@@ -258,7 +312,7 @@ async fn mandatory_unroutable_publish_leaves_the_outbox_message_pending() {
         .await
         .expect("RabbitMQ connects");
     let mut transaction = pool.begin().await.expect("transaction starts");
-    OutboxStore::persist(&mut transaction, "unroutable", "orders", "{}")
+    OutboxStore::persist(&mut transaction, "unroutable", "orders", b"{}")
         .await
         .expect("outbox message is persisted");
     transaction.commit().await.expect("transaction commits");
@@ -284,7 +338,7 @@ async fn confirmed_publish_marks_one_outbox_message_sent_in_its_caller_transacti
         .await
         .expect("publisher connects");
     let mut transaction = pool.begin().await.expect("transaction starts");
-    OutboxStore::persist(&mut transaction, "outbox-confirmed", "orders", "{}")
+    OutboxStore::persist(&mut transaction, "outbox-confirmed", "orders", b"{}")
         .await
         .expect("outbox message persists");
     transaction.commit().await.expect("seed commits");
@@ -308,7 +362,7 @@ async fn a_pending_outbox_message_is_recovered_after_a_previous_publish_failure(
         .await
         .expect("publisher connects");
     let mut transaction = pool.begin().await.expect("transaction starts");
-    OutboxStore::persist(&mut transaction, "outbox-recovery", "orders", "{}")
+    OutboxStore::persist(&mut transaction, "outbox-recovery", "orders", b"{}")
         .await
         .expect("outbox message persists");
     transaction.commit().await.expect("seed commits");
@@ -334,6 +388,99 @@ async fn a_pending_outbox_message_is_recovered_after_a_previous_publish_failure(
 }
 
 #[tokio::test]
+async fn non_utf8_payload_round_trips_through_outbox_delivery_retry_and_dead_letter() {
+    let payload = vec![0, 159, 255, 128];
+    let (pool, _database) = pool().await;
+    let (rabbitmq_url, _rabbitmq) = rabbitmq_url().await;
+    let publisher = RabbitMqPublisher::connect(&rabbitmq_url)
+        .await
+        .expect("publisher connects");
+    let mut transaction = pool.begin().await.expect("transaction starts");
+    OutboxStore::persist(&mut transaction, "binary-payload", "orders", &payload)
+        .await
+        .expect("binary outbox message persists");
+    transaction.commit().await.expect("seed commits");
+
+    let stored: Vec<u8> =
+        sqlx::query_scalar("SELECT payload FROM outbox_messages WHERE message_id = $1")
+            .bind("binary-payload")
+            .fetch_one(&pool)
+            .await
+            .expect("binary outbox payload exists");
+    assert_eq!(stored, payload);
+
+    let mut transaction = pool.begin().await.expect("transaction starts");
+    assert!(
+        OutboxStore::dispatch_next(&mut transaction, &publisher)
+            .await
+            .expect("broker confirms binary publish")
+    );
+    transaction.commit().await.expect("sent state commits");
+
+    let consumer = RabbitMqConsumer::connect(&rabbitmq_url, pool, DomainEffectUnitOfWorkFactory)
+        .await
+        .expect("consumer connects");
+    let failing_handler = PayloadHandler::failing();
+    for attempt in 0..4 {
+        assert!(
+            consumer
+                .consume_one(&failing_handler)
+                .await
+                .expect("binary delivery is processed")
+        );
+        if attempt < 3 {
+            tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+        }
+    }
+    assert_eq!(
+        *failing_handler
+            .payloads
+            .lock()
+            .expect("payload collection is available"),
+        vec![payload.clone(); 4]
+    );
+
+    let dead_letter = publisher
+        .channel()
+        .basic_get(
+            startup::rabbitmq::DEAD_LETTER_QUEUE.into(),
+            lapin::options::BasicGetOptions::default(),
+        )
+        .await
+        .expect("dead letter is available")
+        .expect("dead letter exists");
+    assert_eq!(dead_letter.delivery.data, payload);
+    dead_letter
+        .delivery
+        .ack(lapin::options::BasicAckOptions::default())
+        .await
+        .expect("dead letter acknowledgement succeeds");
+
+    publisher
+        .dispatch(OutboxMessage {
+            message_id: "binary-payload-redrive".into(),
+            topic: "orders".into(),
+            payload: vec![0, 159, 255, 128],
+        })
+        .await
+        .expect("binary redrive publish confirms");
+    let successful_handler = PayloadHandler::succeeding();
+    assert!(
+        consumer
+            .consume_one(&successful_handler)
+            .await
+            .expect("binary delivery succeeds")
+    );
+    assert_eq!(
+        *successful_handler
+            .payloads
+            .lock()
+            .expect("payload collection is available"),
+        vec![vec![0, 159, 255, 128]]
+    );
+}
+
+#[tokio::test]
 async fn duplicate_delivery_invokes_the_handler_once() {
     let (pool, _database) = pool().await;
     let (rabbitmq_url, _rabbitmq) = rabbitmq_url().await;
@@ -348,7 +495,7 @@ async fn duplicate_delivery_invokes_the_handler_once() {
     let message = OutboxMessage {
         message_id: "duplicate-delivery".to_owned(),
         topic: "orders".to_owned(),
-        payload: "{}".to_owned(),
+        payload: b"{}".to_vec(),
     };
 
     publisher
@@ -393,7 +540,7 @@ async fn transient_failure_is_retried_before_the_message_is_acknowledged() {
         .dispatch(OutboxMessage {
             message_id: "transient-retry".to_owned(),
             topic: "orders".to_owned(),
-            payload: "{}".to_owned(),
+            payload: b"{}".to_vec(),
         })
         .await
         .expect("publish confirms");
@@ -438,7 +585,7 @@ async fn terminal_failure_routes_the_message_to_the_durable_dead_letter_queue() 
         .dispatch(OutboxMessage {
             message_id: "terminal-failure".to_owned(),
             topic: "orders".to_owned(),
-            payload: "{}".to_owned(),
+            payload: b"{}".to_vec(),
         })
         .await
         .expect("publish confirms");
@@ -481,7 +628,7 @@ async fn redrive_preserves_message_identity_and_returns_the_message_to_idempoten
         .dispatch(OutboxMessage {
             message_id: "redrive-idempotent".to_owned(),
             topic: "orders".to_owned(),
-            payload: "{}".to_owned(),
+            payload: b"{}".to_vec(),
         })
         .await
         .expect("publish confirms");
@@ -574,7 +721,7 @@ async fn handler_effect_and_inbox_claim_commit_or_roll_back_together() {
         .dispatch(OutboxMessage {
             message_id: "atomic-rollback".into(),
             topic: "orders".into(),
-            payload: "{}".into(),
+            payload: b"{}".to_vec(),
         })
         .await
         .expect("message is published");
@@ -591,7 +738,7 @@ async fn handler_effect_and_inbox_claim_commit_or_roll_back_together() {
         .dispatch(OutboxMessage {
             message_id: "atomic-commit".into(),
             topic: "orders".into(),
-            payload: "{}".into(),
+            payload: b"{}".to_vec(),
         })
         .await
         .expect("message is published");
@@ -606,7 +753,7 @@ async fn handler_effect_and_inbox_claim_commit_or_roll_back_together() {
         .dispatch(OutboxMessage {
             message_id: "atomic-commit".into(),
             topic: "orders".into(),
-            payload: "{}".into(),
+            payload: b"{}".to_vec(),
         })
         .await
         .expect("duplicate is published");
@@ -660,7 +807,7 @@ async fn confirmed_publish_then_rollback_is_recovered_and_idempotent() {
         .await
         .expect("RabbitMQ connects");
     let mut transaction = pool.begin().await.expect("transaction starts");
-    OutboxStore::persist(&mut transaction, "crash-window", "orders", "{}")
+    OutboxStore::persist(&mut transaction, "crash-window", "orders", b"{}")
         .await
         .expect("outbox message is persisted");
     transaction.commit().await.expect("transaction commits");
@@ -729,7 +876,7 @@ async fn consumer_loop_runs_the_injected_handler() {
         .dispatch(OutboxMessage {
             message_id: "loop-injected-handler".into(),
             topic: "orders".into(),
-            payload: "{}".into(),
+            payload: b"{}".to_vec(),
         })
         .await
         .expect("message is published");

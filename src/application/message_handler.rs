@@ -4,7 +4,7 @@ use std::future::Future;
 pub struct IncomingMessage {
     pub message_id: String,
     pub topic: String,
-    pub payload: String,
+    pub payload: Vec<u8>,
 }
 
 /// Marker for an application-defined transaction-scoped unit of work.

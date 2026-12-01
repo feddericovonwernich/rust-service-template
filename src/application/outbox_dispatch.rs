@@ -4,7 +4,7 @@ use std::future::Future;
 pub struct OutboxMessage {
     pub message_id: String,
     pub topic: String,
-    pub payload: String,
+    pub payload: Vec<u8>,
 }
 
 pub trait OutboxDispatcher {
