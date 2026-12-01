@@ -16,11 +16,11 @@ name = "application"
 paths = ["src/application/**"]
 
 [[scopes]]
-name = "inbound_adapter"
+name = "inbound-adapter"
 paths = ["src/adapters/inbound/**"]
 
 [[scopes]]
-name = "outbound_adapter"
+name = "outbound-adapter"
 paths = ["src/adapters/outbound/**"]
 
 [[scopes]]
@@ -29,22 +29,22 @@ paths = ["src/main.rs", "src/startup.rs", "src/config.rs", "src/telemetry.rs", "
 
 [[deny-scope-dep]]
 from = "domain"
-to = ["application", "inbound_adapter", "outbound_adapter", "bootstrap"]
+to = ["application", "inbound-adapter", "outbound-adapter", "bootstrap"]
 message = "Domain may not depend on application, adapters, or infrastructure."
 
 [[deny-scope-dep]]
 from = "application"
-to = ["inbound_adapter", "outbound_adapter", "bootstrap"]
+to = ["inbound-adapter", "outbound-adapter", "bootstrap"]
 message = "Application may depend only on domain and application code."
 
 [[deny-scope-dep]]
-from = "inbound_adapter"
-to = ["outbound_adapter", "bootstrap"]
+from = "inbound-adapter"
+to = ["outbound-adapter", "bootstrap"]
 message = "Inbound adapters may depend only on application or domain code."
 
 [[deny-scope-dep]]
-from = "outbound_adapter"
-to = ["inbound_adapter", "bootstrap"]
+from = "outbound-adapter"
+to = ["inbound-adapter", "bootstrap"]
 message = "Outbound adapters may depend only on application or domain code."
 
 [[restrict-use]]

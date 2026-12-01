@@ -6,10 +6,10 @@ name = "application"
 paths = ["src/application/**"]
 
 [[scopes]]
-name = "outbound_adapter"
+name = "outbound-adapter"
 paths = ["src/adapters/outbound/**"]
 
 [[deny-scope-dep]]
 from = "application"
-to = ["outbound_adapter"]
+to = ["outbound-adapter"]
 message = "Application may not depend on outbound adapters."
