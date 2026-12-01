@@ -3,10 +3,7 @@ set -euo pipefail
 
 service_root=$(git rev-parse --show-toplevel)
 temporary_directory=$(mktemp -d)
-cleanup() {
-  rm -rf "$temporary_directory"
-}
-trap cleanup EXIT
+trap 'rm -rf "$temporary_directory"' EXIT
 
 git clone --depth 1 --branch main https://github.com/feddericovonwernich/rust-service-workflows.git \
   "$temporary_directory/workflows"
