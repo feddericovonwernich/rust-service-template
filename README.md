@@ -3,6 +3,21 @@ cargo-generate template for Rust microservices
 
 Private `cargo-generate` template for standalone Rust microservices, one repository per DDD bounded context.
 
+## Generate a service
+
+Install the pinned generator, then provide every template value explicitly:
+
+```sh
+cargo install --locked cargo-generate@0.26.0
+cargo generate --path /path/to/rust-service-template --name inventory-api \
+  --define service_name=inventory-api \
+  --define service_slug=inventory-api \
+  --define repository_owner=feddericovonwernich
+```
+
+The generated directory is a standalone Cargo package; use its committed lockfile for Cargo commands.
+
+
 ## Project documents
 
 - [`docs/DESIGN.md`](docs/DESIGN.md) — approved architecture and service conventions.

@@ -33,6 +33,29 @@ Use hexagonal architecture with explicit domain, application, inbound adapter, o
 - Protobuf plus Buf define asynchronous message contracts; generate Rust types using the pinned prost toolchain. Buf uses `WIRE_JSON` compatibility checks. Field numbers/names are never reused.
 - HTTP and message contracts are backward-compatible by default; additive optional fields are allowed. Breaking changes require a new version/type.
 
+## Pinned versions
+
+All versions below were current stable releases on 2026-11-28. The crate registries record a Rust version no higher than the pinned Rust 1.100.0 toolchain; the generated fixture verifies the active dependencies with that toolchain.
+
+| Component | Exact pin | Primary source |
+| --- | --- | --- |
+| Rust | 1.100.0 | [Rust release](https://blog.rust-lang.org/2026/11/12/Rust-1.100.0/) |
+| Axum | 0.8.9 | [crates.io](https://crates.io/crates/axum/0.8.9) |
+| Tokio | 1.54.1 | [crates.io](https://crates.io/crates/tokio/1.54.1) |
+| Figment | 0.10.19 | [crates.io](https://crates.io/crates/figment/0.10.19) |
+| SQLx | 0.9.1 | [crates.io](https://crates.io/crates/sqlx/0.9.1) |
+| Lapin | 4.13.0 | [crates.io](https://crates.io/crates/lapin/4.13.0) |
+| OpenTelemetry | 0.33.1 | [crates.io](https://crates.io/crates/opentelemetry/0.33.1) |
+| Utoipa | 6.0.0 | [crates.io](https://crates.io/crates/utoipa/6.0.0) |
+| prost and prost-build | 0.14.6 | [crates.io](https://crates.io/crates/prost/0.14.6) |
+| Testcontainers | 0.28.0 | [crates.io](https://crates.io/crates/testcontainers/0.28.0) |
+| cargo-generate | 0.26.0 | [crates.io](https://crates.io/crates/cargo-generate/0.26.0) |
+| Buf | 1.75.0 | [release](https://github.com/bufbuild/buf/releases/tag/v1.75.0) |
+| arch-lint | 0.11.0 | [crates.io](https://crates.io/crates/arch-lint/0.11.0) |
+
+`cargo-llvm-cov` 0.9.2 and `cargo-mutants` 27.1.0 are pinned by the authoritative [central quality policy](https://github.com/feddericovonwernich/rust-service-workflows/blob/main/docs/QUALITY-POLICY.md).
+
+
 ## Quality and artifact policy
 
 The public central workflows repository is `feddericovonwernich/rust-service-workflows`; template callers use reusable workflow references at `@main`. The local pre-commit hook fetches the central quality-gate script from `main` on every invocation and fails closed if unavailable. See that repository's `docs/QUALITY-POLICY.md` for the single quality/security policy.
