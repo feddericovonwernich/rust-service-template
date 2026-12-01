@@ -9,7 +9,7 @@ use config::{Config, ConfigError};
 static ENVIRONMENT: Mutex<()> = Mutex::new(());
 
 fn with_environment(test: impl FnOnce()) {
-    let _guard = ENVIRONMENT.lock().unwrap();
+    let guard = ENVIRONMENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let keys = [
         "SERVICE_PROFILE",
         "SERVICE_OTLP_ENDPOINT",
@@ -25,13 +25,17 @@ fn with_environment(test: impl FnOnce()) {
         unsafe { env::remove_var(key) };
     }
 
-    test();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(test));
 
     for (key, value) in saved {
         match value {
             Some(value) => unsafe { env::set_var(key, value) },
             None => unsafe { env::remove_var(key) },
         }
+    }
+    drop(guard);
+    if let Err(payload) = result {
+        std::panic::resume_unwind(payload);
     }
 }
 
@@ -59,5 +63,17 @@ fn environment_overrides_the_selected_figment_profile() {
         assert_eq!(config.profile, "development");
         assert_eq!(config.otlp_endpoint, "http://collector:4318");
         assert_eq!(config.bind_address.to_string(), "127.0.0.1:9010");
+    });
+}
+
+#[test]
+fn development_profile_sets_loopback_bind_address() {
+    with_environment(|| {
+        unsafe { env::set_var("SERVICE_PROFILE", "development") };
+        unsafe { env::set_var("SERVICE_OTLP_ENDPOINT", "http://collector:4318") };
+
+        let config = Config::load().unwrap();
+
+        assert_eq!(config.bind_address.to_string(), "127.0.0.1:8080");
     });
 }

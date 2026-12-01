@@ -48,9 +48,9 @@ impl Config {
                 [development]
                 bind_address = "127.0.0.1:8080"
             "#,
-        ))
+        ).nested())
         .select(profile.clone())
-        .merge(Env::prefixed("SERVICE_").ignore(&["PROFILE"]));
+        .merge(Env::prefixed("SERVICE_").ignore(&["PROFILE"]).profile(profile.clone()));
         let raw = figment.extract::<RawConfig>().map_err(|_| ConfigError::InvalidConfiguration)?;
         let otlp_endpoint = raw
             .otlp_endpoint
