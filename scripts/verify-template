@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+fixture_parent=${1:-"$root/target/template-fixture"}
+service="$fixture_parent/inventory-api"
+central=$(mktemp -d)
+container=
+cleanup() {
+  [[ -z $container ]] || docker rm --force "$container" >/dev/null 2>&1 || true
+  rm -rf "$central"
+}
+trap cleanup EXIT
+
+rm -rf "$fixture_parent"
+cargo generate --path "$root" --destination "$fixture_parent" --name inventory-api \
+  --define service_name=inventory-api \
+  --define service_slug=inventory-api \
+  --define repository_owner=feddericovonwernich
+
+git -C "$service" init -q
+git -C "$service" config user.email template@example.invalid
+git -C "$service" config user.name template
+git -C "$service" add .
+git -C "$service" commit -qm 'template verification fixture'
+
+git clone --depth 1 --branch main https://github.com/feddericovonwernich/rust-service-workflows.git \
+  "$central/workflows"
+"$central/workflows/scripts/quality-gate" "$service" "$service/target/quality/quality-evidence.json"
+
+image=rust-service-template-verify:local
+docker build --tag "$image" "$service"
+trivy image --scanners vuln --format json --output "$service/target/trivy-image.json" "$image"
+jq -e 'all(.Results[]?.Vulnerabilities[]?; .Severity != "HIGH" and .Severity != "CRITICAL")' \
+  "$service/target/trivy-image.json"
+syft "$image" -o spdx-json="$service/target/sbom.spdx.json"
+
+container=$(docker run --detach --rm "$image")
+for _ in {1..10}; do
+  [[ $(docker inspect --format '{{.State.Running}}' "$container") == true ]] && exit 0
+  sleep 2
+done
+exit 1

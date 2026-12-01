@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+HOOK="$ROOT/.githooks/pre-commit"
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+fail() {
+  printf 'FAIL: %s\n' "$*" >&2
+  exit 1
+}
+
+make_fake_git() {
+  local bin=$1
+  mkdir -p "$bin"
+  cat > "$bin/git" <<'SCRIPT'
+#!/usr/bin/env bash
+set -euo pipefail
+
+case $1 in
+  rev-parse)
+    [[ ${2-} == --show-toplevel ]]
+    printf '%s\n' "$SERVICE_ROOT"
+    ;;
+  clone)
+    printf '%s\n' "$*" > "$CLONE_CALL"
+    [[ ${FAIL_CLONE-} != 1 ]] || exit 1
+    destination=${!#}
+    printf '%s\n' "$destination" > "$CLONE_DESTINATION"
+    mkdir -p "$destination/scripts"
+    cat > "$destination/scripts/quality-gate" <<'GATE'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$1" "$2" > "$GATE_CALL"
+GATE
+    chmod +x "$destination/scripts/quality-gate"
+    ;;
+  *)
+    exit 1
+    ;;
+esac
+SCRIPT
+  chmod +x "$bin/git"
+}
+
+expect_failure() {
+  if "$@"; then
+    fail "expected failure: $*"
+  fi
+}
+
+bin="$TMP/bin"
+service="$TMP/service"
+mkdir -p "$service"
+make_fake_git "$bin"
+
+expect_failure env PATH="$bin:$PATH" SERVICE_ROOT="$service" FAIL_CLONE=1 \
+  CLONE_CALL="$TMP/clone-call" CLONE_DESTINATION="$TMP/clone-destination" \
+  GATE_CALL="$TMP/gate-call" "$HOOK"
+[[ ! -e $TMP/gate-call ]] || fail 'gate ran after central clone failure'
+
+PATH="$bin:$PATH" SERVICE_ROOT="$service" CLONE_CALL="$TMP/clone-call" \
+  CLONE_DESTINATION="$TMP/clone-destination" GATE_CALL="$TMP/gate-call" "$HOOK"
+expected_clone="clone --depth 1 --branch main https://github.com/feddericovonwernich/rust-service-workflows.git"
+grep -Fqx "$expected_clone $(cat "$TMP/clone-destination")" "$TMP/clone-call" ||
+  fail 'central clone command changed'
+mapfile -t gate_call < "$TMP/gate-call"
+[[ ${gate_call[0]} == "$service" ]] || fail 'gate did not receive service root'
+[[ ${gate_call[1]} == */quality-evidence.json ]] || fail 'gate did not receive temporary evidence path'
+[[ ! -e $(cat "$TMP/clone-destination") ]] || fail 'central checkout was not removed'
+
+printf '%s\n' 'template packaging tests passed'

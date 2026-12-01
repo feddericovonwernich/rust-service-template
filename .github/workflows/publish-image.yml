@@ -1,0 +1,16 @@
+name: publish image
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    uses: feddericovonwernich/rust-service-workflows/.github/workflows/publish-image.yml@main
+    permissions:
+      contents: read
+      packages: write # zizmor: ignore[excessive-permissions] Central publisher scopes this to its final job.
