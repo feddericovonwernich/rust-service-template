@@ -4,7 +4,11 @@ cd "$(dirname "$0")/.."
 log=target/quality/unit_tests.log
 [[ -f "$log" ]] || { echo "missing $log" >&2; exit 1; }
 for target in postgres_messaging rabbitmq_messaging; do
-  grep -q "$target" "$log" || { echo "missing $target evidence" >&2; exit 1; }
+  awk -v target="$target" '
+    $0 ~ "Running tests/" target "\\.rs" { checking = 1; next }
+    checking && /^Running tests\// { exit 1 }
+    checking && /test result: ok\. [1-9][0-9]* passed/ { found = 1; exit }
+    END { exit found ? 0 : 1 }
+  ' "$log" || { echo "missing passing $target evidence" >&2; exit 1; }
 done
-grep -Eq 'test result: ok\. [1-9][0-9]* passed' "$log" || { echo "no passing Testcontainers evidence" >&2; exit 1; }
 printf '%s\n' '{"status":"passed","summary":"Testcontainers targets passed","artifacts":["target/quality/unit_tests.log"]}' > target/quality/integration.json
