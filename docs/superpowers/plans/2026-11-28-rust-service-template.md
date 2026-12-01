@@ -42,11 +42,11 @@
 **Interfaces:**
 - Produces: a generated single-package service with stable service-name substitutions and a committed lockfile; all crate/tool versions are recorded and pinned.
 
-- [ ] Select current compatible stable Rust/crate/tool versions for Axum, Tokio, Figment, SQLx, Lapin, OpenTelemetry, Utoipa, prost, Buf, coverage, mutation, architecture, and Testcontainers; record exact pins in manifest/toolchain/config.
-- [ ] Define the minimal template manifest and service inputs (`service_name`, `service_slug`, `repository_owner`) using `cargo-generate`'s native template variables.
-- [ ] Add a minimal generated `main` that parses configuration and starts the Tokio runtime; do not add a service framework abstraction.
-- [ ] Generate a local fixture with service name `inventory-api`; verify names replace consistently and the generated directory is a standalone Cargo package.
-- [ ] Run `cargo fmt --all -- --check`, `cargo check --locked`, and `cargo test --locked` in the fixture; commit the generated `Cargo.lock`.
+- [x] Select current compatible stable Rust/crate/tool versions for Axum, Tokio, Figment, SQLx, Lapin, OpenTelemetry, Utoipa, prost, Buf, coverage, mutation, architecture, and Testcontainers; record exact pins in manifest/toolchain/config.
+- [x] Define the minimal template manifest and service inputs (`service_name`, `service_slug`, `repository_owner`) using `cargo-generate`'s native template variables.
+- [x] Add a minimal generated `main` that parses configuration and starts the Tokio runtime; do not add a service framework abstraction.
+- [x] Generate a local fixture with service name `inventory-api`; verify names replace consistently and the generated directory is a standalone Cargo package.
+- [x] Run `cargo fmt --all -- --check`, `cargo check --locked`, and `cargo test --locked` in the fixture; commit the generated `Cargo.lock`.
 
 ---
 
@@ -137,13 +137,16 @@
 - Create: `src/contracts/mod.rs`
 - Create: `arch-lint.toml` — DDD scopes and allowed hexagonal-layer dependencies
 - Create: `scripts/check-architecture`
+- Create: `scripts/quality-integration`
+- Create: `scripts/quality-contracts`
+- Create: `scripts/quality-architecture`
 - Create: `tests/contracts.rs`
 - Modify: `Cargo.toml`
 - Modify: `docs/DESIGN.md`
 
 **Interfaces:**
 - Consumes: generated Rust package and module layout from prior tasks.
-- Produces: generated Protobuf types, OpenAPI and Protobuf compatibility commands, and a deterministic architecture check that exits nonzero on boundary violations or analyzer errors.
+- Produces: generated Protobuf types, OpenAPI and Protobuf compatibility commands, a deterministic architecture check, and three evidence-producing commands required by the central quality gate.
 
 - [ ] Add a Protobuf event schema with reserved-number/name guidance and run Buf lint plus `WIRE_JSON` breaking checks.
 - [ ] Generate Rust types with the pinned `prost-build` dependency from `build.rs`; use Buf CLI only for schema lint and backward-compatibility checks. Keep generated output in Cargo's build output and never hand-edit it.
@@ -151,6 +154,7 @@
 - [ ] Configure hexagonal module boundaries: domain/application may depend only inward; inbound/outbound adapters may depend on application/domain; domain cannot import SQLx, Lapin, Axum, Figment, or OpenTelemetry.
 - [ ] Add a fixture with an intentionally invalid dependency edge and prove `scripts/check-architecture` fails; verify the clean generated service passes.
 - [ ] Run Buf lint/breaking checks, OpenAPI diff tests, and architecture script against clean and invalid fixtures.
+- [ ] Add the central gate report commands. `quality-integration` verifies the successful `target/quality/unit_tests.log` includes at least one passing test in each Testcontainers target (`postgres_messaging`, `rabbitmq_messaging`) without rerunning tests; `quality-contracts` runs Buf lint/`WIRE_JSON` breaking and `oasdiff`; `quality-architecture` runs `check-architecture`. Each writes its `target/quality/<name>.json` report with `status: "passed"`, a non-empty summary, and non-empty relative artifact paths inside the service checkout; no artifact may resolve to its report.
 
 ---
 
@@ -168,13 +172,15 @@
 
 **Interfaces:**
 - Consumes: public central workflow repository and all checks from Tasks 1–5.
-- Produces: thin workflow callers at `@main`; pre-commit fetches and runs central `scripts/quality-gate` every time; PR CI verifies owner approval only when `.quality-exceptions.json` changes; generated repository builds a smoke-testable OCI image.
+- Produces: thin workflow callers at `@main`; pre-commit shallow-clones the full central repository at `main` and runs its quality gate with the adjacent schema and central deny policy; PR CI verifies owner approval only when `.quality-exceptions.json` changes; generated repository builds a smoke-testable OCI image.
 
 - [ ] Add PR caller for central `quality.yml` only; require the central quality status check and PR-only `main` rules for generated services; only exception-file changes require owner approval, and PR jobs receive no package-write permission.
-- [ ] Implement pre-commit bootstrap with `curl -fsSL` from the public central `main` URL; fail closed on network/download or quality-gate errors, with no stale local fallback. Locally validate exception schema/expiry; GitHub approval verification runs only in PR CI.
+- [ ] Configure caller `publish-image.yml` with `push` on `main` and `workflow_dispatch`; manual dispatch builds the branch selected in GitHub's ref picker. The central publisher derives event/ref/SHA exclusively from the caller GitHub context; do not pass caller-controlled source identity inputs. Only a main push may publish the `main` alias; dispatch tags remain branch-specific plus SHA.
+- [ ] Implement pre-commit bootstrap with `git clone --depth 1 --branch main https://github.com/feddericovonwernich/rust-service-workflows.git` into a fresh temporary directory on every invocation; run `scripts/quality-gate` from that checkout against the service root and a temporary evidence path, clean up on exit, and fail closed on clone or gate errors. No stale local fallback. Locally validate exception schema/expiry; GitHub approval verification runs only in PR CI.
 - [ ] Add a multi-stage OCI Dockerfile that builds the locked release binary and runs as a non-root user; include no deployment configuration.
 - [ ] Generate a fresh fixture service locally and run `scripts/verify-template`: format, check/build, clippy, unit/integration tests, contract checks, architecture, coverage >80%, mutation >=80%, SBOM/security checks, image build, and smoke test.
 - [ ] Run `cargo fmt --all -- --check`, `cargo check --locked`, `cargo build --locked --release`, `cargo clippy --all-targets --locked -- -D warnings`, and `cargo test --locked` on the generated fixture.
+- [ ] After the generated fixture service passes locally, dispatch from a disposable branch and verify GHCR receives only `branch-<slug>-<full-sha>` plus `sha-<full-sha>`; confirm no `main` alias is moved and retain the evidence artifact.
 - [ ] Verify failed central fetch stops pre-commit and a successful fetch runs the same central gate used by CI.
 - [ ] After the local fixture passes generation and smoke verification, enable GitHub template-repository mode; keep the repository private.
 - [ ] Update `docs/ROADMAP.md` only when verification evidence exists; do not publish a business-service image.
