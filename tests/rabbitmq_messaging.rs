@@ -16,13 +16,14 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+use lapin::BasicProperties;
 use sqlx::PgPool;
 use startup::{
-    message_handler::{IncomingMessage, MessageHandler},
+    message_handler::{IncomingMessage, MessageHandler, MessageUnitOfWork},
     messaging::RabbitMqConsumer,
     outbox_dispatch::{OutboxDispatcher, OutboxMessage},
     postgres::{OutboxStore, connect},
-    rabbitmq::RabbitMqPublisher,
+    rabbitmq::{PRIMARY_QUEUE, RabbitMqPublisher},
 };
 use testcontainers::{GenericImage, ImageExt, core::WaitFor, runners::AsyncRunner};
 
@@ -98,6 +99,30 @@ impl OutboxDispatcher for RejectingDispatcher {
     }
 }
 
+struct UnroutableDispatcher {
+    publisher: RabbitMqPublisher,
+}
+
+impl OutboxDispatcher for UnroutableDispatcher {
+    type Error = startup::rabbitmq::RabbitMqError;
+
+    #[allow(clippy::manual_async_fn)]
+    fn dispatch(
+        &self,
+        message: OutboxMessage,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send {
+        async move {
+            self.publisher
+                .publish_raw_to_queue(
+                    "service.messages.missing",
+                    message.payload.as_bytes(),
+                    BasicProperties::default(),
+                )
+                .await
+        }
+    }
+}
+
 #[derive(Debug)]
 struct HandlerError;
 
@@ -126,10 +151,14 @@ impl CountingHandler {
 impl MessageHandler for CountingHandler {
     type Error = HandlerError;
 
-    fn handle(
+    fn handle<U>(
         &self,
         _message: &IncomingMessage,
-    ) -> impl Future<Output = Result<(), Self::Error>> + Send {
+        _unit_of_work: &mut U,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send
+    where
+        U: MessageUnitOfWork,
+    {
         let attempt = self.attempts.fetch_add(1, Ordering::SeqCst);
         let failures_before_success = self.failures_before_success;
         async move {
@@ -180,6 +209,32 @@ async fn rejected_publish_leaves_the_outbox_message_pending() {
         .expect("failed dispatch commits unchanged row");
 
     assert_eq!(outbox_state(&pool, "outbox-rejected").await, "pending");
+}
+
+#[tokio::test]
+async fn mandatory_unroutable_publish_leaves_the_outbox_message_pending() {
+    let (pool, _database) = pool().await;
+    let (rabbitmq_url, _rabbitmq) = rabbitmq_url().await;
+    let publisher = RabbitMqPublisher::connect(&rabbitmq_url)
+        .await
+        .expect("RabbitMQ connects");
+    let mut transaction = pool.begin().await.expect("transaction starts");
+    OutboxStore::persist(&mut transaction, "unroutable", "orders", "{}")
+        .await
+        .expect("outbox message is persisted");
+    transaction.commit().await.expect("transaction commits");
+
+    let mut transaction = pool.begin().await.expect("transaction starts");
+    assert!(
+        OutboxStore::dispatch_next(&mut transaction, &UnroutableDispatcher { publisher },)
+            .await
+            .is_err()
+    );
+    transaction
+        .rollback()
+        .await
+        .expect("transaction rolls back");
+    assert_eq!(outbox_state(&pool, "unroutable").await, "pending");
 }
 
 #[tokio::test]
@@ -307,6 +362,7 @@ async fn transient_failure_is_retried_before_the_message_is_acknowledged() {
             .await
             .expect("retry is scheduled")
     );
+    tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
     assert!(
         consumer
             .consume_one(&handler)
@@ -345,13 +401,16 @@ async fn terminal_failure_routes_the_message_to_the_durable_dead_letter_queue() 
         })
         .await
         .expect("publish confirms");
-    for _ in 0..4 {
+    for attempt in 0..4 {
         assert!(
             consumer
                 .consume_one(&handler)
                 .await
                 .expect("delivery is processed")
         );
+        if attempt < 3 {
+            tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+        }
     }
 
     assert_eq!(handler.attempts.load(Ordering::SeqCst), 4);
@@ -384,13 +443,16 @@ async fn redrive_preserves_message_identity_and_returns_the_message_to_idempoten
         })
         .await
         .expect("publish confirms");
-    for _ in 0..4 {
+    for attempt in 0..4 {
         assert!(
             consumer
                 .consume_one(&failing_handler)
                 .await
                 .expect("failed delivery is processed")
         );
+        if attempt < 3 {
+            tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+        }
     }
 
     assert_eq!(
@@ -414,4 +476,229 @@ async fn redrive_preserves_message_identity_and_returns_the_message_to_idempoten
         publisher.dead_letter_count().await.expect("DLQ is drained"),
         0
     );
+}
+
+struct EffectHandler {
+    fail_after_effect: bool,
+}
+
+impl MessageHandler for EffectHandler {
+    type Error = Box<dyn Error + Send + Sync>;
+
+    fn handle<U>(
+        &self,
+        message: &IncomingMessage,
+        unit_of_work: &mut U,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send
+    where
+        U: MessageUnitOfWork,
+    {
+        let message_id = message.message_id.clone();
+        let fail_after_effect = self.fail_after_effect;
+        async move {
+            unit_of_work.record_domain_effect(&message_id).await?;
+            if fail_after_effect {
+                return Err(Box::new(HandlerError) as Box<dyn Error + Send + Sync>);
+            }
+            Ok(())
+        }
+    }
+}
+
+async fn domain_effect_count(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM domain_effects")
+        .fetch_one(pool)
+        .await
+        .expect("domain effect count is available")
+}
+
+#[tokio::test]
+async fn handler_effect_and_inbox_claim_commit_or_roll_back_together() {
+    let (pool, _database) = pool().await;
+    sqlx::query("CREATE TABLE domain_effects (message_id TEXT PRIMARY KEY)")
+        .execute(&pool)
+        .await
+        .expect("domain effect table is created");
+    let (rabbitmq_url, _rabbitmq) = rabbitmq_url().await;
+    let publisher = RabbitMqPublisher::connect(&rabbitmq_url)
+        .await
+        .expect("RabbitMQ connects");
+    let consumer = RabbitMqConsumer::connect(&rabbitmq_url, pool.clone())
+        .await
+        .expect("consumer connects");
+
+    publisher
+        .dispatch(OutboxMessage {
+            message_id: "atomic-rollback".into(),
+            topic: "orders".into(),
+            payload: "{}".into(),
+        })
+        .await
+        .expect("message is published");
+    consumer
+        .consume_one(&EffectHandler {
+            fail_after_effect: true,
+        })
+        .await
+        .expect("failed handler is processed");
+    assert_eq!(inbox_count(&pool).await, 0);
+    assert_eq!(domain_effect_count(&pool).await, 0);
+
+    publisher
+        .dispatch(OutboxMessage {
+            message_id: "atomic-commit".into(),
+            topic: "orders".into(),
+            payload: "{}".into(),
+        })
+        .await
+        .expect("message is published");
+    let handler = EffectHandler {
+        fail_after_effect: false,
+    };
+    consumer
+        .consume_one(&handler)
+        .await
+        .expect("successful handler is processed");
+    publisher
+        .dispatch(OutboxMessage {
+            message_id: "atomic-commit".into(),
+            topic: "orders".into(),
+            payload: "{}".into(),
+        })
+        .await
+        .expect("duplicate is published");
+    consumer
+        .consume_one(&handler)
+        .await
+        .expect("duplicate is processed");
+    assert_eq!(inbox_count(&pool).await, 1);
+    assert_eq!(domain_effect_count(&pool).await, 1);
+}
+
+#[tokio::test]
+async fn malformed_message_is_confirmed_to_dead_letter_before_acknowledgement() {
+    let (pool, _database) = pool().await;
+    let (rabbitmq_url, _rabbitmq) = rabbitmq_url().await;
+    let publisher = RabbitMqPublisher::connect(&rabbitmq_url)
+        .await
+        .expect("RabbitMQ connects");
+    let consumer = RabbitMqConsumer::connect(&rabbitmq_url, pool)
+        .await
+        .expect("consumer connects");
+
+    publisher
+        .publish_raw_to_queue(PRIMARY_QUEUE, b"not-json", BasicProperties::default())
+        .await
+        .expect("malformed message is published");
+    assert!(
+        consumer
+            .consume_one(&CountingHandler::new(0))
+            .await
+            .expect("malformed delivery is handled")
+    );
+    assert_eq!(
+        publisher
+            .dead_letter_count()
+            .await
+            .expect("DLQ is inspected"),
+        1
+    );
+}
+
+#[tokio::test]
+async fn confirmed_publish_then_rollback_is_recovered_and_idempotent() {
+    let (pool, _database) = pool().await;
+    sqlx::query("CREATE TABLE domain_effects (message_id TEXT PRIMARY KEY)")
+        .execute(&pool)
+        .await
+        .expect("domain effect table is created");
+    let (rabbitmq_url, _rabbitmq) = rabbitmq_url().await;
+    let publisher = RabbitMqPublisher::connect(&rabbitmq_url)
+        .await
+        .expect("RabbitMQ connects");
+    let mut transaction = pool.begin().await.expect("transaction starts");
+    OutboxStore::persist(&mut transaction, "crash-window", "orders", "{}")
+        .await
+        .expect("outbox message is persisted");
+    transaction.commit().await.expect("transaction commits");
+
+    let mut transaction = pool.begin().await.expect("transaction starts");
+    assert!(
+        OutboxStore::dispatch_next(&mut transaction, &publisher)
+            .await
+            .expect("broker confirms publish")
+    );
+    transaction
+        .rollback()
+        .await
+        .expect("simulated crash rolls back");
+    assert_eq!(outbox_state(&pool, "crash-window").await, "pending");
+
+    let mut transaction = pool.begin().await.expect("transaction starts");
+    assert!(
+        OutboxStore::dispatch_next(&mut transaction, &publisher)
+            .await
+            .expect("recovery republishes pending row")
+    );
+    transaction
+        .commit()
+        .await
+        .expect("recovery commits sent state");
+
+    let consumer = RabbitMqConsumer::connect(&rabbitmq_url, pool.clone())
+        .await
+        .expect("consumer connects");
+    let handler = EffectHandler {
+        fail_after_effect: false,
+    };
+    assert!(
+        consumer
+            .consume_one(&handler)
+            .await
+            .expect("first delivery is consumed")
+    );
+    assert!(
+        consumer
+            .consume_one(&handler)
+            .await
+            .expect("recovered duplicate is consumed")
+    );
+    assert_eq!(domain_effect_count(&pool).await, 1);
+}
+
+#[tokio::test]
+async fn consumer_loop_runs_the_injected_handler() {
+    let (pool, _database) = pool().await;
+    sqlx::query("CREATE TABLE domain_effects (message_id TEXT PRIMARY KEY)")
+        .execute(&pool)
+        .await
+        .expect("domain effect table is created");
+    let (rabbitmq_url, _rabbitmq) = rabbitmq_url().await;
+    let publisher = RabbitMqPublisher::connect(&rabbitmq_url)
+        .await
+        .expect("RabbitMQ connects");
+    let consumer = RabbitMqConsumer::connect(&rabbitmq_url, pool.clone())
+        .await
+        .expect("consumer connects");
+    publisher
+        .dispatch(OutboxMessage {
+            message_id: "loop-injected-handler".into(),
+            topic: "orders".into(),
+            payload: "{}".into(),
+        })
+        .await
+        .expect("message is published");
+
+    let handler = EffectHandler {
+        fail_after_effect: false,
+    };
+    assert!(
+        tokio::time::timeout(
+            std::time::Duration::from_millis(250),
+            consumer.consume_loop(&handler),
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(domain_effect_count(&pool).await, 1);
 }

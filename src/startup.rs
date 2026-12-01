@@ -14,24 +14,40 @@ pub mod postgres;
 #[path = "adapters/outbound/rabbitmq/mod.rs"]
 pub mod rabbitmq;
 
+use std::error::Error;
+
 use axum::Router;
 use sqlx::PgPool;
 
-use crate::{config::Config, http, telemetry::Telemetry};
+use crate::{
+    config::Config,
+    http,
+    startup::{message_handler::MessageHandler, messaging::RabbitMqConsumer},
+    telemetry::Telemetry,
+};
 
 pub fn router(pool: PgPool, publisher: rabbitmq::RabbitMqPublisher) -> Router {
     http::router(http::health::Readiness::new(pool, publisher))
 }
 
-pub async fn serve(config: Config, telemetry: Telemetry) -> Result<(), Box<dyn std::error::Error>> {
+/// Starts HTTP and outbox delivery only. A service must opt into consuming by
+/// supplying its real handler to `serve_with_consumer`.
+pub async fn serve(config: Config, telemetry: Telemetry) -> Result<(), Box<dyn Error>> {
     let result = async {
         let pool = postgres::connect(&config.database_url).await?;
         let publisher = rabbitmq::RabbitMqPublisher::connect(&config.rabbitmq_url).await?;
-        tokio::spawn(dispatch_outbox(pool.clone(), publisher.clone()));
         let listener = tokio::net::TcpListener::bind(config.bind_address).await?;
-        axum::serve(listener, router(pool, publisher))
-            .with_graceful_shutdown(shutdown_signal())
-            .await?;
+        let app = router(pool.clone(), publisher.clone());
+        let http = async move {
+            axum::serve(listener, app)
+                .with_graceful_shutdown(shutdown_signal())
+                .await
+        };
+        tokio::pin!(http);
+        tokio::select! {
+            result = dispatch_outbox(pool, publisher) => result?,
+            result = &mut http => result?,
+        }
         Ok(())
     }
     .await;
@@ -39,23 +55,60 @@ pub async fn serve(config: Config, telemetry: Telemetry) -> Result<(), Box<dyn s
     result
 }
 
-pub async fn redrive_dead_letters(config: &Config) -> Result<usize, Box<dyn std::error::Error>> {
+/// Starts the service with a real application message handler.
+///
+/// Worker failures win the supervision race and terminate the process instead
+/// of being detached or retried in a hot loop.
+#[allow(dead_code)]
+pub async fn serve_with_consumer<H>(
+    config: Config,
+    telemetry: Telemetry,
+    handler: H,
+) -> Result<(), Box<dyn Error>>
+where
+    H: MessageHandler,
+{
+    let result = async {
+        let pool = postgres::connect(&config.database_url).await?;
+        let publisher = rabbitmq::RabbitMqPublisher::connect(&config.rabbitmq_url).await?;
+        let consumer = RabbitMqConsumer::connect(&config.rabbitmq_url, pool.clone()).await?;
+        let listener = tokio::net::TcpListener::bind(config.bind_address).await?;
+        let app = router(pool.clone(), publisher.clone());
+        let http = async move {
+            axum::serve(listener, app)
+                .with_graceful_shutdown(shutdown_signal())
+                .await
+        };
+        tokio::pin!(http);
+        tokio::select! {
+            result = dispatch_outbox(pool, publisher) => result?,
+            result = consumer.consume_loop(&handler) => result?,
+            result = &mut http => result?,
+        }
+        Ok(())
+    }
+    .await;
+    telemetry.shutdown();
+    result
+}
+
+pub async fn redrive_dead_letters(config: &Config) -> Result<usize, Box<dyn Error>> {
     let publisher = rabbitmq::RabbitMqPublisher::connect(&config.rabbitmq_url).await?;
     Ok(publisher.redrive_dead_letters().await?)
 }
 
-async fn dispatch_outbox(pool: PgPool, publisher: rabbitmq::RabbitMqPublisher) {
+async fn dispatch_outbox(
+    pool: PgPool,
+    publisher: rabbitmq::RabbitMqPublisher,
+) -> Result<(), Box<dyn Error>> {
     loop {
-        let result = async {
-            let mut transaction = pool.begin().await?;
-            let dispatched =
-                postgres::OutboxStore::dispatch_next(&mut transaction, &publisher).await?;
-            transaction.commit().await?;
-            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(dispatched)
-        }
-        .await;
-        if matches!(result, Ok(false)) {
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let mut transaction = pool.begin().await?;
+        let dispatched = postgres::OutboxStore::dispatch_next(&mut transaction, &publisher)
+            .await
+            .map_err(|error| std::io::Error::other(error.to_string()))?;
+        transaction.commit().await?;
+        if !dispatched {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         }
     }
 }

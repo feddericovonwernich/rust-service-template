@@ -6,18 +6,22 @@ use lapin::{
         BasicAckOptions, BasicGetOptions, BasicPublishOptions, ConfirmSelectOptions,
         QueueDeclareOptions,
     },
-    types::{FieldTable, ShortString},
+    types::{AMQPValue, FieldTable, LongString, ShortString},
 };
 
 use crate::startup::outbox_dispatch::{OutboxDispatcher, OutboxMessage};
 
 pub const PRIMARY_QUEUE: &str = "service.messages";
+pub const RETRY_QUEUE: &str = "service.messages.retry";
 pub const DEAD_LETTER_QUEUE: &str = "service.messages.dead";
+const RETRY_COUNT_HEADER: &str = "x-service-retry-count";
+const RETRY_DELAY_MILLIS: u32 = 1_000;
 
 #[derive(Debug)]
 pub enum RabbitMqError {
     Broker(lapin::Error),
     RejectedConfirmation,
+    UnroutableMessage,
     MissingMessageId,
     MissingTopic,
     InvalidPayload,
@@ -28,6 +32,7 @@ impl fmt::Display for RabbitMqError {
         match self {
             Self::Broker(error) => error.fmt(formatter),
             Self::RejectedConfirmation => formatter.write_str("broker rejected the publish"),
+            Self::UnroutableMessage => formatter.write_str("broker returned an unroutable message"),
             Self::MissingMessageId => formatter.write_str("message is missing an ID"),
             Self::MissingTopic => formatter.write_str("message is missing a topic"),
             Self::InvalidPayload => formatter.write_str("message payload is not UTF-8"),
@@ -101,8 +106,13 @@ impl RabbitMqPublisher {
             .basic_get(DEAD_LETTER_QUEUE.into(), BasicGetOptions::default())
             .await?
         {
-            let outbound = outbox_message(&message.delivery.data, &message.delivery.properties)?;
-            self.publish_to(PRIMARY_QUEUE, &outbound, 0).await?;
+            let properties = message
+                .delivery
+                .properties
+                .clone()
+                .with_headers(retry_headers(0));
+            self.publish_raw_to_queue(PRIMARY_QUEUE, &message.delivery.data, properties)
+                .await?;
             message.delivery.ack(BasicAckOptions::default()).await?;
             redriven += 1;
         }
@@ -114,7 +124,7 @@ impl RabbitMqPublisher {
         message: &OutboxMessage,
         retry_count: u8,
     ) -> Result<(), RabbitMqError> {
-        self.publish_to(PRIMARY_QUEUE, message, retry_count).await
+        self.publish_to(RETRY_QUEUE, message, retry_count).await
     }
 
     pub(crate) async fn dead_letter(
@@ -124,6 +134,19 @@ impl RabbitMqPublisher {
     ) -> Result<(), RabbitMqError> {
         self.publish_to(DEAD_LETTER_QUEUE, message, retry_count)
             .await
+    }
+
+    pub(crate) async fn dead_letter_raw(
+        &self,
+        payload: &[u8],
+        properties: &BasicProperties,
+    ) -> Result<(), RabbitMqError> {
+        self.publish_raw_to_queue(
+            DEAD_LETTER_QUEUE,
+            payload,
+            properties.clone().with_delivery_mode(2),
+        )
+        .await
     }
 
     pub(crate) fn channel(&self) -> &Channel {
@@ -136,6 +159,26 @@ impl RabbitMqPublisher {
                 PRIMARY_QUEUE.into(),
                 QueueDeclareOptions::durable(),
                 FieldTable::default(),
+            )
+            .await?;
+        let mut retry_arguments = FieldTable::default();
+        retry_arguments.insert(
+            "x-message-ttl".into(),
+            AMQPValue::LongUInt(RETRY_DELAY_MILLIS),
+        );
+        retry_arguments.insert(
+            "x-dead-letter-exchange".into(),
+            AMQPValue::LongString(LongString::from("")),
+        );
+        retry_arguments.insert(
+            "x-dead-letter-routing-key".into(),
+            AMQPValue::LongString(LongString::from(PRIMARY_QUEUE)),
+        );
+        self.channel
+            .queue_declare(
+                RETRY_QUEUE.into(),
+                QueueDeclareOptions::durable(),
+                retry_arguments,
             )
             .await?;
         self.channel
@@ -158,22 +201,38 @@ impl RabbitMqPublisher {
             .with_delivery_mode(2)
             .with_message_id(ShortString::from(message.message_id.as_str()))
             .with_type(ShortString::from(message.topic.as_str()))
-            .with_priority(retry_count);
+            .with_headers(retry_headers(retry_count));
+        self.publish_raw_to_queue(queue, message.payload.as_bytes(), properties)
+            .await
+    }
+
+    pub(crate) async fn publish_raw_to_queue(
+        &self,
+        queue: &str,
+        payload: &[u8],
+        properties: BasicProperties,
+    ) -> Result<(), RabbitMqError> {
         let confirmation = self
             .channel
             .basic_publish(
                 "".into(),
                 queue.into(),
-                BasicPublishOptions::default(),
-                message.payload.as_bytes(),
+                BasicPublishOptions {
+                    mandatory: true,
+                    ..Default::default()
+                },
+                payload,
                 properties,
             )
             .await?
             .await?;
-        if confirmation.is_ack() {
+        if !confirmation.is_ack() {
+            return Err(RabbitMqError::RejectedConfirmation);
+        }
+        if confirmation.take_message().is_none() {
             Ok(())
         } else {
-            Err(RabbitMqError::RejectedConfirmation)
+            Err(RabbitMqError::UnroutableMessage)
         }
     }
 }
@@ -186,8 +245,29 @@ impl OutboxDispatcher for RabbitMqPublisher {
         &self,
         message: OutboxMessage,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send {
-        async move { self.retry(&message, 0).await }
+        async move { self.publish_to(PRIMARY_QUEUE, &message, 0).await }
     }
+}
+
+pub(crate) fn retry_count(properties: &BasicProperties) -> u8 {
+    properties
+        .headers()
+        .as_ref()
+        .and_then(|headers| headers.inner().get(&ShortString::from(RETRY_COUNT_HEADER)))
+        .and_then(|value| match value {
+            AMQPValue::LongUInt(count) => u8::try_from(*count).ok(),
+            _ => None,
+        })
+        .unwrap_or(0)
+}
+
+fn retry_headers(retry_count: u8) -> FieldTable {
+    let mut headers = FieldTable::default();
+    headers.insert(
+        RETRY_COUNT_HEADER.into(),
+        AMQPValue::LongUInt(u32::from(retry_count)),
+    );
+    headers
 }
 
 pub(crate) fn outbox_message(
