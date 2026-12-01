@@ -17,10 +17,10 @@ use std::{
 };
 
 use lapin::BasicProperties;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use startup::{
     message_handler::{IncomingMessage, MessageHandler, MessageUnitOfWork},
-    messaging::RabbitMqConsumer,
+    messaging::{PostgresUnitOfWorkFactory, RabbitMqConsumer},
     outbox_dispatch::{OutboxDispatcher, OutboxMessage},
     postgres::{OutboxStore, connect},
     rabbitmq::{PRIMARY_QUEUE, RabbitMqPublisher},
@@ -134,6 +134,45 @@ impl fmt::Display for HandlerError {
 
 impl Error for HandlerError {}
 
+struct DomainEffectUnitOfWorkFactory;
+
+struct DomainEffectUnitOfWork<'transaction> {
+    connection: &'transaction mut PgConnection,
+}
+
+trait DomainEffectUnitOfWorkPort: MessageUnitOfWork {
+    fn record_domain_effect(
+        &mut self,
+        message_id: &str,
+    ) -> impl Future<Output = Result<(), Box<dyn Error + Send + Sync>>> + Send;
+}
+
+impl MessageUnitOfWork for DomainEffectUnitOfWork<'_> {}
+
+impl DomainEffectUnitOfWorkPort for DomainEffectUnitOfWork<'_> {
+    async fn record_domain_effect(
+        &mut self,
+        message_id: &str,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
+        sqlx::query("INSERT INTO domain_effects (message_id) VALUES ($1)")
+            .bind(message_id)
+            .execute(&mut *self.connection)
+            .await?;
+        Ok(())
+    }
+}
+
+impl PostgresUnitOfWorkFactory for DomainEffectUnitOfWorkFactory {
+    type UnitOfWork<'transaction> = DomainEffectUnitOfWork<'transaction>;
+
+    fn bind<'transaction>(
+        &self,
+        connection: &'transaction mut PgConnection,
+    ) -> Self::UnitOfWork<'transaction> {
+        DomainEffectUnitOfWork { connection }
+    }
+}
+
 struct CountingHandler {
     attempts: AtomicUsize,
     failures_before_success: usize,
@@ -148,17 +187,17 @@ impl CountingHandler {
     }
 }
 
-impl MessageHandler for CountingHandler {
+impl<U> MessageHandler<U> for CountingHandler
+where
+    U: MessageUnitOfWork,
+{
     type Error = HandlerError;
 
-    fn handle<U>(
+    fn handle(
         &self,
         _message: &IncomingMessage,
         _unit_of_work: &mut U,
-    ) -> impl Future<Output = Result<(), Self::Error>> + Send
-    where
-        U: MessageUnitOfWork,
-    {
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send {
         let attempt = self.attempts.fetch_add(1, Ordering::SeqCst);
         let failures_before_success = self.failures_before_success;
         async move {
@@ -482,17 +521,17 @@ struct EffectHandler {
     fail_after_effect: bool,
 }
 
-impl MessageHandler for EffectHandler {
+impl<U> MessageHandler<U> for EffectHandler
+where
+    U: DomainEffectUnitOfWorkPort,
+{
     type Error = Box<dyn Error + Send + Sync>;
 
-    fn handle<U>(
+    fn handle(
         &self,
         message: &IncomingMessage,
         unit_of_work: &mut U,
-    ) -> impl Future<Output = Result<(), Self::Error>> + Send
-    where
-        U: MessageUnitOfWork,
-    {
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send {
         let message_id = message.message_id.clone();
         let fail_after_effect = self.fail_after_effect;
         async move {

@@ -1,4 +1,4 @@
-use std::{error::Error, future::Future};
+use std::future::Future;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IncomingMessage {
@@ -7,25 +7,21 @@ pub struct IncomingMessage {
     pub payload: String,
 }
 
-/// Application-owned transaction boundary for message handlers.
+/// Marker for an application-defined transaction-scoped unit of work.
 ///
-/// Services extend this port with their transaction-scoped repository methods;
-/// adapters keep database driver types behind the boundary.
-pub trait MessageUnitOfWork: Send {
-    fn record_domain_effect(
-        &mut self,
-        message_id: &str,
-    ) -> impl Future<Output = Result<(), Box<dyn Error + Send + Sync>>> + Send;
-}
+/// A service defines its domain-specific repository capabilities as traits
+/// extending this marker; adapters implement those capabilities per database.
+pub trait MessageUnitOfWork: Send {}
 
-pub trait MessageHandler {
+pub trait MessageHandler<UnitOfWork>
+where
+    UnitOfWork: MessageUnitOfWork,
+{
     type Error;
 
-    fn handle<U>(
+    fn handle(
         &self,
         message: &IncomingMessage,
-        unit_of_work: &mut U,
-    ) -> impl Future<Output = Result<(), Self::Error>> + Send
-    where
-        U: MessageUnitOfWork;
+        unit_of_work: &mut UnitOfWork,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }

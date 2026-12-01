@@ -1,7 +1,7 @@
 use std::error::Error;
 
 use lapin::options::{BasicAckOptions, BasicGetOptions};
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgPool};
 
 use crate::startup::{
     message_handler::{IncomingMessage, MessageHandler, MessageUnitOfWork},
@@ -11,45 +11,40 @@ use crate::startup::{
 
 const MAX_RETRIES: u8 = 3;
 
-pub struct RabbitMqConsumer {
+pub trait PostgresUnitOfWorkFactory {
+    type UnitOfWork<'transaction>: MessageUnitOfWork;
+
+    fn bind<'transaction>(
+        &self,
+        connection: &'transaction mut PgConnection,
+    ) -> Self::UnitOfWork<'transaction>;
+}
+
+pub struct RabbitMqConsumer<Factory> {
     pool: PgPool,
     publisher: RabbitMqPublisher,
+    unit_of_work_factory: Factory,
 }
 
-pub struct PostgresMessageUnitOfWork<'unit_of_work, 'transaction> {
-    transaction: &'unit_of_work mut Transaction<'transaction, Postgres>,
-}
-
-impl<'unit_of_work, 'transaction> PostgresMessageUnitOfWork<'unit_of_work, 'transaction> {
-    fn new(transaction: &'unit_of_work mut Transaction<'transaction, Postgres>) -> Self {
-        Self { transaction }
-    }
-}
-
-impl MessageUnitOfWork for PostgresMessageUnitOfWork<'_, '_> {
-    async fn record_domain_effect(
-        &mut self,
-        message_id: &str,
-    ) -> Result<(), Box<dyn Error + Send + Sync>> {
-        sqlx::query("INSERT INTO domain_effects (message_id) VALUES ($1)")
-            .bind(message_id)
-            .execute(&mut **self.transaction)
-            .await?;
-        Ok(())
-    }
-}
-
-impl RabbitMqConsumer {
-    pub async fn connect(url: &str, pool: PgPool) -> Result<Self, RabbitMqError> {
+impl<Factory> RabbitMqConsumer<Factory>
+where
+    Factory: PostgresUnitOfWorkFactory,
+{
+    pub async fn connect(
+        url: &str,
+        pool: PgPool,
+        unit_of_work_factory: Factory,
+    ) -> Result<Self, RabbitMqError> {
         Ok(Self {
             pool,
             publisher: RabbitMqPublisher::connect(url).await?,
+            unit_of_work_factory,
         })
     }
 
-    pub async fn consume_loop<H>(&self, handler: &H) -> Result<(), Box<dyn Error>>
+    pub async fn consume_loop<Handler>(&self, handler: &Handler) -> Result<(), Box<dyn Error>>
     where
-        H: MessageHandler,
+        for<'transaction> Handler: MessageHandler<Factory::UnitOfWork<'transaction>>,
     {
         loop {
             if !self.consume_one(handler).await? {
@@ -58,9 +53,9 @@ impl RabbitMqConsumer {
         }
     }
 
-    pub async fn consume_one<H>(&self, handler: &H) -> Result<bool, Box<dyn Error>>
+    pub async fn consume_one<Handler>(&self, handler: &Handler) -> Result<bool, Box<dyn Error>>
     where
-        H: MessageHandler,
+        for<'transaction> Handler: MessageHandler<Factory::UnitOfWork<'transaction>>,
     {
         let Some(message) = self
             .publisher
@@ -95,24 +90,20 @@ impl RabbitMqConsumer {
         }
 
         let handled = {
-            let mut unit_of_work = PostgresMessageUnitOfWork::new(&mut transaction);
-            handler.handle(&incoming, &mut unit_of_work).await
+            let mut unit_of_work = self.unit_of_work_factory.bind(&mut transaction);
+            handler.handle(&incoming, &mut unit_of_work).await.is_ok()
         };
-        match handled {
-            Ok(()) => {
-                transaction.commit().await?;
-                message.delivery.ack(BasicAckOptions::default()).await?;
-            }
-            Err(_) if retry_count < MAX_RETRIES => {
-                drop(transaction);
-                self.publisher.retry(&outbound, retry_count + 1).await?;
-                message.delivery.ack(BasicAckOptions::default()).await?;
-            }
-            Err(_) => {
-                drop(transaction);
-                self.publisher.dead_letter(&outbound, retry_count).await?;
-                message.delivery.ack(BasicAckOptions::default()).await?;
-            }
+        if handled {
+            transaction.commit().await?;
+            message.delivery.ack(BasicAckOptions::default()).await?;
+        } else if retry_count < MAX_RETRIES {
+            drop(transaction);
+            self.publisher.retry(&outbound, retry_count + 1).await?;
+            message.delivery.ack(BasicAckOptions::default()).await?;
+        } else {
+            drop(transaction);
+            self.publisher.dead_letter(&outbound, retry_count).await?;
+            message.delivery.ack(BasicAckOptions::default()).await?;
         }
         Ok(true)
     }

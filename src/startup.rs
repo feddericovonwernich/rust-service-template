@@ -22,7 +22,10 @@ use sqlx::PgPool;
 use crate::{
     config::Config,
     http,
-    startup::{message_handler::MessageHandler, messaging::RabbitMqConsumer},
+    startup::{
+        message_handler::MessageHandler,
+        messaging::{PostgresUnitOfWorkFactory, RabbitMqConsumer},
+    },
     telemetry::Telemetry,
 };
 
@@ -60,18 +63,22 @@ pub async fn serve(config: Config, telemetry: Telemetry) -> Result<(), Box<dyn E
 /// Worker failures win the supervision race and terminate the process instead
 /// of being detached or retried in a hot loop.
 #[allow(dead_code)]
-pub async fn serve_with_consumer<H>(
+pub async fn serve_with_consumer<Handler, Factory>(
     config: Config,
     telemetry: Telemetry,
-    handler: H,
+    handler: Handler,
+    unit_of_work_factory: Factory,
 ) -> Result<(), Box<dyn Error>>
 where
-    H: MessageHandler,
+    Factory: PostgresUnitOfWorkFactory,
+    for<'transaction> Handler: MessageHandler<Factory::UnitOfWork<'transaction>>,
 {
     let result = async {
         let pool = postgres::connect(&config.database_url).await?;
         let publisher = rabbitmq::RabbitMqPublisher::connect(&config.rabbitmq_url).await?;
-        let consumer = RabbitMqConsumer::connect(&config.rabbitmq_url, pool.clone()).await?;
+        let consumer =
+            RabbitMqConsumer::connect(&config.rabbitmq_url, pool.clone(), unit_of_work_factory)
+                .await?;
         let listener = tokio::net::TcpListener::bind(config.bind_address).await?;
         let app = router(pool.clone(), publisher.clone());
         let http = async move {
