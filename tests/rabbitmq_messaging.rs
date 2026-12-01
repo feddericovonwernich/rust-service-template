@@ -340,9 +340,10 @@ async fn duplicate_delivery_invokes_the_handler_once() {
     let publisher = RabbitMqPublisher::connect(&rabbitmq_url)
         .await
         .expect("publisher connects");
-    let consumer = RabbitMqConsumer::connect(&rabbitmq_url, pool.clone())
-        .await
-        .expect("consumer connects");
+    let consumer =
+        RabbitMqConsumer::connect(&rabbitmq_url, pool.clone(), DomainEffectUnitOfWorkFactory)
+            .await
+            .expect("consumer connects");
     let handler = CountingHandler::new(0);
     let message = OutboxMessage {
         message_id: "duplicate-delivery".to_owned(),
@@ -382,9 +383,10 @@ async fn transient_failure_is_retried_before_the_message_is_acknowledged() {
     let publisher = RabbitMqPublisher::connect(&rabbitmq_url)
         .await
         .expect("publisher connects");
-    let consumer = RabbitMqConsumer::connect(&rabbitmq_url, pool.clone())
-        .await
-        .expect("consumer connects");
+    let consumer =
+        RabbitMqConsumer::connect(&rabbitmq_url, pool.clone(), DomainEffectUnitOfWorkFactory)
+            .await
+            .expect("consumer connects");
     let handler = CountingHandler::new(1);
 
     publisher
@@ -427,7 +429,7 @@ async fn terminal_failure_routes_the_message_to_the_durable_dead_letter_queue() 
     let publisher = RabbitMqPublisher::connect(&rabbitmq_url)
         .await
         .expect("publisher connects");
-    let consumer = RabbitMqConsumer::connect(&rabbitmq_url, pool)
+    let consumer = RabbitMqConsumer::connect(&rabbitmq_url, pool, DomainEffectUnitOfWorkFactory)
         .await
         .expect("consumer connects");
     let handler = CountingHandler::new(usize::MAX);
@@ -469,9 +471,10 @@ async fn redrive_preserves_message_identity_and_returns_the_message_to_idempoten
     let publisher = RabbitMqPublisher::connect(&rabbitmq_url)
         .await
         .expect("publisher connects");
-    let consumer = RabbitMqConsumer::connect(&rabbitmq_url, pool.clone())
-        .await
-        .expect("consumer connects");
+    let consumer =
+        RabbitMqConsumer::connect(&rabbitmq_url, pool.clone(), DomainEffectUnitOfWorkFactory)
+            .await
+            .expect("consumer connects");
     let failing_handler = CountingHandler::new(usize::MAX);
 
     publisher
@@ -562,9 +565,10 @@ async fn handler_effect_and_inbox_claim_commit_or_roll_back_together() {
     let publisher = RabbitMqPublisher::connect(&rabbitmq_url)
         .await
         .expect("RabbitMQ connects");
-    let consumer = RabbitMqConsumer::connect(&rabbitmq_url, pool.clone())
-        .await
-        .expect("consumer connects");
+    let consumer =
+        RabbitMqConsumer::connect(&rabbitmq_url, pool.clone(), DomainEffectUnitOfWorkFactory)
+            .await
+            .expect("consumer connects");
 
     publisher
         .dispatch(OutboxMessage {
@@ -621,7 +625,7 @@ async fn malformed_message_is_confirmed_to_dead_letter_before_acknowledgement() 
     let publisher = RabbitMqPublisher::connect(&rabbitmq_url)
         .await
         .expect("RabbitMQ connects");
-    let consumer = RabbitMqConsumer::connect(&rabbitmq_url, pool)
+    let consumer = RabbitMqConsumer::connect(&rabbitmq_url, pool, DomainEffectUnitOfWorkFactory)
         .await
         .expect("consumer connects");
 
@@ -684,9 +688,10 @@ async fn confirmed_publish_then_rollback_is_recovered_and_idempotent() {
         .await
         .expect("recovery commits sent state");
 
-    let consumer = RabbitMqConsumer::connect(&rabbitmq_url, pool.clone())
-        .await
-        .expect("consumer connects");
+    let consumer =
+        RabbitMqConsumer::connect(&rabbitmq_url, pool.clone(), DomainEffectUnitOfWorkFactory)
+            .await
+            .expect("consumer connects");
     let handler = EffectHandler {
         fail_after_effect: false,
     };
@@ -716,9 +721,10 @@ async fn consumer_loop_runs_the_injected_handler() {
     let publisher = RabbitMqPublisher::connect(&rabbitmq_url)
         .await
         .expect("RabbitMQ connects");
-    let consumer = RabbitMqConsumer::connect(&rabbitmq_url, pool.clone())
-        .await
-        .expect("consumer connects");
+    let consumer =
+        RabbitMqConsumer::connect(&rabbitmq_url, pool.clone(), DomainEffectUnitOfWorkFactory)
+            .await
+            .expect("consumer connects");
     publisher
         .dispatch(OutboxMessage {
             message_id: "loop-injected-handler".into(),
