@@ -5,8 +5,11 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 fixture_parent=${1:-"$root/target/template-fixture"}
 service="$fixture_parent/inventory-api"
 central=$(mktemp -d)
-container=
-trap '[[ -z $container ]] || docker rm --force "$container" >/dev/null 2>&1 || true; rm -rf "$central"' EXIT
+network=rust-service-template-smoke-$RANDOM$RANDOM
+postgres=rust-service-template-postgres-$RANDOM$RANDOM
+rabbitmq=rust-service-template-rabbitmq-$RANDOM$RANDOM
+app=
+trap '[[ -z $app ]] || docker rm --force "$app" >/dev/null 2>&1 || true; docker rm --force "$rabbitmq" "$postgres" >/dev/null 2>&1 || true; docker network rm "$network" >/dev/null 2>&1 || true; rm -rf "$central"' EXIT
 
 rm -rf "$fixture_parent"
 cargo generate --path "$root" --destination "$fixture_parent" --name inventory-api \
@@ -31,9 +34,36 @@ jq -e 'all(.Results[]?.Vulnerabilities[]?; .Severity != "HIGH" and .Severity != 
   "$service/target/trivy-image.json"
 syft "$image" -o spdx-json="$service/target/sbom.spdx.json"
 
-container=$(docker run --detach --rm "$image")
-for _ in {1..10}; do
-  [[ $(docker inspect --format '{{.State.Running}}' "$container") == true ]] && exit 0
-  sleep 2
+docker network create "$network" >/dev/null
+docker run --detach --name "$postgres" --network "$network" --network-alias postgres \
+  --env POSTGRES_USER=service --env POSTGRES_PASSWORD=service --env POSTGRES_DB=service \
+  postgres:17.2-alpine >/dev/null
+docker run --detach --name "$rabbitmq" --network "$network" --network-alias rabbitmq \
+  rabbitmq:4.1-alpine >/dev/null
+
+for _ in {1..30}; do
+  docker exec "$postgres" pg_isready --username=service --dbname=service >/dev/null 2>&1 && break
+  sleep 1
 done
+docker exec "$postgres" pg_isready --username=service --dbname=service >/dev/null
+
+for _ in {1..30}; do
+  docker exec "$rabbitmq" rabbitmq-diagnostics -q ping >/dev/null 2>&1 && break
+  sleep 1
+done
+docker exec "$rabbitmq" rabbitmq-diagnostics -q ping >/dev/null
+
+app=$(docker run --detach --name rust-service-template-app-$RANDOM$RANDOM \
+  --network "$network" --publish 127.0.0.1::8080 \
+  --env SERVICE_DATABASE_URL=postgres://service:service@postgres/service \
+  --env SERVICE_RABBITMQ_URL=amqp://guest:guest@rabbitmq:5672/%2f \
+  --env SERVICE_OTLP_ENDPOINT=http://otel-collector:4318/v1/traces \
+  "$image")
+app_address=$(docker port "$app" 8080/tcp)
+for _ in {1..30}; do
+  curl --fail --silent --show-error "http://$app_address/health/ready" >/dev/null && exit 0
+  [[ $(docker inspect --format '{{.State.Running}}' "$app") == true ]] || break
+  sleep 1
+done
+docker logs "$app" >&2 || true
 exit 1
