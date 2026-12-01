@@ -1,5 +1,8 @@
+use std::error::Error;
+
 use sqlx::{Postgres, Transaction};
 
+use crate::startup::outbox_dispatch::{OutboxDispatcher, OutboxMessage};
 pub struct OutboxStore;
 
 impl OutboxStore {
@@ -29,5 +32,40 @@ impl OutboxStore {
         .execute(&mut **transaction)
         .await?;
         Ok(result.rows_affected() == 1)
+    }
+
+    /// Holds one row lock through broker confirmation. This limits throughput by broker round-trip
+    /// latency; upgrade to leased claims when a single dispatcher can no longer meet demand.
+    pub async fn dispatch_next<D>(
+        transaction: &mut Transaction<'_, Postgres>,
+        dispatcher: &D,
+    ) -> Result<bool, Box<dyn Error + Send + Sync>>
+    where
+        D: OutboxDispatcher,
+        D::Error: Error + Send + Sync + 'static,
+    {
+        let message = sqlx::query_as::<_, (String, String, String)>(
+            "SELECT message_id, topic, payload
+             FROM outbox_messages
+             WHERE state = 'pending'
+             ORDER BY created_at
+             LIMIT 1
+             FOR UPDATE SKIP LOCKED",
+        )
+        .fetch_optional(&mut **transaction)
+        .await?;
+        let Some((message_id, topic, payload)) = message else {
+            return Ok(false);
+        };
+
+        dispatcher
+            .dispatch(OutboxMessage {
+                message_id: message_id.clone(),
+                topic,
+                payload,
+            })
+            .await?;
+        Self::mark_sent(transaction, &message_id).await?;
+        Ok(true)
     }
 }

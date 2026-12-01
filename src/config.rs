@@ -11,6 +11,7 @@ pub enum ConfigError {
     InvalidConfiguration,
     MissingOtlpEndpoint,
     MissingDatabaseUrl,
+    MissingRabbitMqUrl,
 }
 
 impl fmt::Display for ConfigError {
@@ -19,6 +20,7 @@ impl fmt::Display for ConfigError {
             Self::InvalidConfiguration => formatter.write_str("invalid service configuration"),
             Self::MissingOtlpEndpoint => formatter.write_str("OTLP collector endpoint is required"),
             Self::MissingDatabaseUrl => formatter.write_str("database URL is required"),
+            Self::MissingRabbitMqUrl => formatter.write_str("RabbitMQ URL is required"),
         }
     }
 }
@@ -31,6 +33,7 @@ struct RawConfig {
     bind_address: SocketAddr,
     otlp_endpoint: Option<String>,
     database_url: Option<String>,
+    rabbitmq_url: Option<String>,
 }
 
 #[derive(Debug)]
@@ -38,6 +41,7 @@ pub struct Config {
     pub bind_address: SocketAddr,
     pub otlp_endpoint: String,
     pub database_url: String,
+    pub rabbitmq_url: String,
     pub profile: String,
 }
 
@@ -75,10 +79,16 @@ impl Config {
             .filter(|url| !url.is_empty())
             .ok_or(ConfigError::MissingDatabaseUrl)?;
 
+        let rabbitmq_url = raw
+            .rabbitmq_url
+            .filter(|url| !url.is_empty())
+            .ok_or(ConfigError::MissingRabbitMqUrl)?;
+
         Ok(Self {
             bind_address: raw.bind_address,
             otlp_endpoint,
             database_url,
+            rabbitmq_url,
             profile,
         })
     }

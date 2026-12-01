@@ -15,7 +15,8 @@ opentelemetry-otlp = "=0.33.0"
 opentelemetry_sdk = "=0.33.0"
 serde = { version = "=1.0.229", features = ["derive"] }
 sqlx = { version = "=0.9.1", default-features = false, features = ["macros", "migrate", "postgres", "runtime-tokio"] }
-tokio = { version = "=1.54.1", features = ["macros", "net", "rt-multi-thread", "signal"] }
+lapin = "=4.13.0"
+tokio = { version = "=1.54.1", features = ["macros", "net", "rt-multi-thread", "signal", "time"] }
 utoipa = { version = "=6.0.0", features = ["axum_extras"] }
 
 [dev-dependencies]

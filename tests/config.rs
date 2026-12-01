@@ -16,6 +16,7 @@ fn with_environment(test: impl FnOnce()) {
         "SERVICE_PROFILE",
         "SERVICE_OTLP_ENDPOINT",
         "SERVICE_DATABASE_URL",
+        "SERVICE_RABBITMQ_URL",
         "SERVICE_BIND_ADDRESS",
         "SERVICE_SECRET",
     ];
@@ -55,18 +56,34 @@ fn rejects_a_missing_otlp_endpoint_without_exposing_environment_values() {
 }
 
 #[test]
+fn rejects_a_missing_rabbitmq_url_without_exposing_environment_values() {
+    with_environment(|| {
+        unsafe { env::set_var("SERVICE_OTLP_ENDPOINT", "http://collector:4318") };
+        unsafe { env::set_var("SERVICE_DATABASE_URL", "postgres://database/service") };
+        unsafe { env::set_var("SERVICE_SECRET", "super-secret-value") };
+
+        let error = Config::load().unwrap_err();
+
+        assert_eq!(error, ConfigError::MissingRabbitMqUrl);
+        assert!(!error.to_string().contains("super-secret-value"));
+    });
+}
+
+#[test]
 fn environment_overrides_the_selected_figment_profile() {
     with_environment(|| {
         unsafe { env::set_var("SERVICE_PROFILE", "development") };
         unsafe { env::set_var("SERVICE_OTLP_ENDPOINT", "http://collector:4318") };
         unsafe { env::set_var("SERVICE_BIND_ADDRESS", "127.0.0.1:9010") };
         unsafe { env::set_var("SERVICE_DATABASE_URL", "postgres://database/service") };
+        unsafe { env::set_var("SERVICE_RABBITMQ_URL", "amqp://broker/service") };
 
         let config = Config::load().unwrap();
 
         assert_eq!(config.profile, "development");
         assert_eq!(config.otlp_endpoint, "http://collector:4318");
         assert_eq!(config.database_url, "postgres://database/service");
+        assert_eq!(config.rabbitmq_url, "amqp://broker/service");
         assert_eq!(config.bind_address.to_string(), "127.0.0.1:9010");
     });
 }
@@ -76,8 +93,8 @@ fn development_profile_sets_loopback_bind_address() {
     with_environment(|| {
         unsafe { env::set_var("SERVICE_PROFILE", "development") };
         unsafe { env::set_var("SERVICE_OTLP_ENDPOINT", "http://collector:4318") };
-
         unsafe { env::set_var("SERVICE_DATABASE_URL", "postgres://database/service") };
+        unsafe { env::set_var("SERVICE_RABBITMQ_URL", "amqp://broker/service") };
         let config = Config::load().unwrap();
 
         assert_eq!(config.bind_address.to_string(), "127.0.0.1:8080");
