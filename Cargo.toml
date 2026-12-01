@@ -14,12 +14,13 @@ opentelemetry = "=0.33.1"
 opentelemetry-otlp = "=0.33.0"
 opentelemetry_sdk = "=0.33.0"
 serde = { version = "=1.0.229", features = ["derive"] }
+sqlx = { version = "=0.9.1", default-features = false, features = ["macros", "migrate", "postgres", "runtime-tokio"] }
 tokio = { version = "=1.54.1", features = ["macros", "net", "rt-multi-thread", "signal"] }
 utoipa = { version = "=6.0.0", features = ["axum_extras"] }
 
 [dev-dependencies]
+testcontainers = "=0.28.0"
 tower = "=0.5.3"
-
 [package.metadata.rust-service-template.runtime-pins]
 axum = "0.8.9"
 figment = "0.10.19"

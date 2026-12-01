@@ -1,4 +1,9 @@
-use std::io;
+#[allow(dead_code)]
+#[path = "adapters/outbound/postgres/mod.rs"]
+pub mod postgres;
+#[allow(dead_code)]
+#[path = "application/outbox_dispatch.rs"]
+pub mod outbox_dispatch;
 
 use axum::Router;
 
@@ -8,11 +13,16 @@ pub fn router() -> Router {
     http::router()
 }
 
-pub async fn serve(config: Config, telemetry: Telemetry) -> io::Result<()> {
-    let listener = tokio::net::TcpListener::bind(config.bind_address).await?;
-    let result = axum::serve(listener, router())
-        .with_graceful_shutdown(shutdown_signal())
-        .await;
+pub async fn serve(config: Config, telemetry: Telemetry) -> Result<(), Box<dyn std::error::Error>> {
+    let result = async {
+        let _pool = postgres::connect(&config.database_url).await?;
+        let listener = tokio::net::TcpListener::bind(config.bind_address).await?;
+        axum::serve(listener, router())
+            .with_graceful_shutdown(shutdown_signal())
+            .await?;
+        Ok(())
+    }
+    .await;
     telemetry.shutdown();
     result
 }
