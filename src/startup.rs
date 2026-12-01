@@ -1,9 +1,9 @@
 #[allow(dead_code)]
-#[path = "adapters/outbound/postgres/mod.rs"]
-pub mod postgres;
-#[allow(dead_code)]
 #[path = "application/outbox_dispatch.rs"]
 pub mod outbox_dispatch;
+#[allow(dead_code)]
+#[path = "adapters/outbound/postgres/mod.rs"]
+pub mod postgres;
 
 use axum::Router;
 

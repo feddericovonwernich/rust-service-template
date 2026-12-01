@@ -9,14 +9,12 @@ impl OutboxStore {
         topic: &str,
         payload: &str,
     ) -> Result<(), sqlx::Error> {
-        sqlx::query(
-            "INSERT INTO outbox_messages (message_id, topic, payload) VALUES ($1, $2, $3)",
-        )
-        .bind(message_id)
-        .bind(topic)
-        .bind(payload)
-        .execute(&mut **transaction)
-        .await?;
+        sqlx::query("INSERT INTO outbox_messages (message_id, topic, payload) VALUES ($1, $2, $3)")
+            .bind(message_id)
+            .bind(topic)
+            .bind(payload)
+            .execute(&mut **transaction)
+            .await?;
         Ok(())
     }
 

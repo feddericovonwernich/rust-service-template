@@ -1,10 +1,17 @@
-use sqlx::{Postgres, Transaction};
+use std::future::Future;
 
-use crate::startup::postgres::OutboxStore;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutboxMessage {
+    pub message_id: String,
+    pub topic: String,
+    pub payload: String,
+}
 
-pub async fn mark_sent(
-    transaction: &mut Transaction<'_, Postgres>,
-    message_id: &str,
-) -> Result<bool, sqlx::Error> {
-    OutboxStore::mark_sent(transaction, message_id).await
+pub trait OutboxDispatcher {
+    type Error;
+
+    fn dispatch(
+        &self,
+        message: OutboxMessage,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }

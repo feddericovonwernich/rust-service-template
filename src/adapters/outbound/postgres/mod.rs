@@ -3,6 +3,7 @@ pub mod outbox;
 
 #[allow(unused_imports)]
 pub use inbox::InboxStore;
+#[allow(unused_imports)]
 pub use outbox::OutboxStore;
 
 use sqlx::{PgPool, postgres::PgPoolOptions};

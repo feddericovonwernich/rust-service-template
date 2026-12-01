@@ -44,18 +44,27 @@ pub struct Config {
 impl Config {
     pub fn load() -> Result<Self, ConfigError> {
         let profile = env::var("SERVICE_PROFILE").unwrap_or_else(|_| "default".to_owned());
-        let figment = Figment::from(Toml::string(
-            r#"
+        let figment = Figment::from(
+            Toml::string(
+                r#"
                 [default]
                 bind_address = "0.0.0.0:8080"
 
                 [development]
                 bind_address = "127.0.0.1:8080"
             "#,
-        ).nested())
+            )
+            .nested(),
+        )
         .select(profile.clone())
-        .merge(Env::prefixed("SERVICE_").ignore(&["PROFILE"]).profile(profile.clone()));
-        let raw = figment.extract::<RawConfig>().map_err(|_| ConfigError::InvalidConfiguration)?;
+        .merge(
+            Env::prefixed("SERVICE_")
+                .ignore(&["PROFILE"])
+                .profile(profile.clone()),
+        );
+        let raw = figment
+            .extract::<RawConfig>()
+            .map_err(|_| ConfigError::InvalidConfiguration)?;
         let otlp_endpoint = raw
             .otlp_endpoint
             .filter(|endpoint| !endpoint.is_empty())

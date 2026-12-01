@@ -4,22 +4,20 @@
 mod config;
 #[path = "../src/http/mod.rs"]
 mod http;
-#[path = "../src/telemetry.rs"]
-mod telemetry;
 #[path = "../src/startup.rs"]
 mod startup;
+#[path = "../src/telemetry.rs"]
+mod telemetry;
 
 use sqlx::PgPool;
 use startup::postgres::{InboxStore, OutboxStore, connect};
-use testcontainers::{
-    GenericImage, ImageExt,
-    core::WaitFor,
-    runners::AsyncRunner,
-};
+use testcontainers::{GenericImage, ImageExt, core::WaitFor, runners::AsyncRunner};
 
 async fn database_url() -> (String, testcontainers::ContainerAsync<GenericImage>) {
     let container = GenericImage::new("postgres", "17.2-alpine")
-        .with_wait_for(WaitFor::message_on_stderr("database system is ready to accept connections"))
+        .with_wait_for(WaitFor::message_on_stderr(
+            "database system is ready to accept connections",
+        ))
         .with_env_var("POSTGRES_DB", "service")
         .with_env_var("POSTGRES_PASSWORD", "postgres")
         .with_env_var("POSTGRES_USER", "postgres")
@@ -31,7 +29,10 @@ async fn database_url() -> (String, testcontainers::ContainerAsync<GenericImage>
         .await
         .expect("PostgreSQL port is mapped");
 
-    (format!("postgres://postgres:postgres@127.0.0.1:{port}/service"), container)
+    (
+        format!("postgres://postgres:postgres@127.0.0.1:{port}/service"),
+        container,
+    )
 }
 
 async fn domain_effects(pool: &PgPool) -> i64 {
@@ -53,7 +54,10 @@ async fn migrations_create_messaging_tables_on_a_clean_database() {
     .await
     .expect("tables are listed");
 
-    assert_eq!(tables, ["_sqlx_migrations", "inbox_messages", "outbox_messages"]);
+    assert_eq!(
+        tables,
+        ["_sqlx_migrations", "inbox_messages", "outbox_messages"]
+    );
 }
 
 #[tokio::test]
@@ -74,7 +78,10 @@ async fn outbox_and_domain_effect_roll_back_together() {
     OutboxStore::persist(&mut transaction, "rolled-back", "orders", "{}")
         .await
         .expect("outbox message recorded");
-    transaction.rollback().await.expect("transaction rolls back");
+    transaction
+        .rollback()
+        .await
+        .expect("transaction rolls back");
 
     assert_eq!(domain_effects(&pool).await, 0);
     let outbox_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM outbox_messages")
@@ -105,11 +112,12 @@ async fn outbox_and_domain_effect_commit_together() {
     transaction.commit().await.expect("transaction commits");
 
     assert_eq!(domain_effects(&pool).await, 1);
-    let state: String = sqlx::query_scalar("SELECT state FROM outbox_messages WHERE message_id = $1")
-        .bind("committed")
-        .fetch_one(&pool)
-        .await
-        .expect("outbox message exists");
+    let state: String =
+        sqlx::query_scalar("SELECT state FROM outbox_messages WHERE message_id = $1")
+            .bind("committed")
+            .fetch_one(&pool)
+            .await
+            .expect("outbox message exists");
     assert_eq!(state, "pending");
 }
 
