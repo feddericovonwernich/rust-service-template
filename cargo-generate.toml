@@ -1,0 +1,7 @@
+[template]
+ignore = [".superpowers"]
+
+[placeholders]
+service_name = { type = "string", prompt = "Service name", regex = "^[a-z][a-z0-9-]*$" }
+service_slug = { type = "string", prompt = "Service slug", regex = "^[a-z][a-z0-9-]*$" }
+repository_owner = { type = "string", prompt = "GitHub repository owner", regex = "^[A-Za-z0-9][A-Za-z0-9-]*$" }

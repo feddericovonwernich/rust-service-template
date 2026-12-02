@@ -1,0 +1,54 @@
+#:schema https://raw.githubusercontent.com/ynishi/arch-lint/v0.11.0/schema/arch-lint.schema.json
+
+preset = "minimal"
+fail_on = "error"
+
+[analyzer]
+exclude = ["**/target/**"]
+respect_gitignore = true
+
+[[scopes]]
+name = "domain"
+paths = ["src/domain/**"]
+
+[[scopes]]
+name = "application"
+paths = ["src/application/**"]
+
+[[scopes]]
+name = "inbound-adapter"
+paths = ["src/adapters/inbound/**"]
+
+[[scopes]]
+name = "outbound-adapter"
+paths = ["src/adapters/outbound/**"]
+
+[[scopes]]
+name = "bootstrap"
+paths = ["src/main.rs", "src/startup.rs", "src/config.rs", "src/telemetry.rs", "src/http/**"]
+
+[[deny-scope-dep]]
+from = "domain"
+to = ["application", "inbound-adapter", "outbound-adapter", "bootstrap"]
+message = "Domain may not depend on application, adapters, or infrastructure."
+
+[[deny-scope-dep]]
+from = "application"
+to = ["inbound-adapter", "outbound-adapter", "bootstrap"]
+message = "Application may depend only on domain and application code."
+
+[[deny-scope-dep]]
+from = "inbound-adapter"
+to = ["outbound-adapter", "bootstrap"]
+message = "Inbound adapters may depend only on application or domain code."
+
+[[deny-scope-dep]]
+from = "outbound-adapter"
+to = ["inbound-adapter", "bootstrap"]
+message = "Outbound adapters may depend only on application or domain code."
+
+[[restrict-use]]
+name = "domain-without-infrastructure"
+scope = "domain"
+deny = ["sqlx::*", "lapin::*", "axum::*", "figment::*", "opentelemetry::*"]
+message = "Domain must not import infrastructure crates."

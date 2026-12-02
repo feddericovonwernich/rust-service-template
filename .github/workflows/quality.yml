@@ -1,0 +1,15 @@
+name: quality
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: read # The central workflow reads PR files and exception approvals.
+
+jobs:
+  central-quality:
+    uses: feddericovonwernich/rust-service-workflows/.github/workflows/quality.yml@main # zizmor: ignore[unpinned-uses] Required mutable central workflow.
+    permissions:
+      contents: read
+      pull-requests: read # The central workflow reads PR files and exception approvals.

@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+fixture_parent=${1:-"$root/target/template-fixture"}
+service="$fixture_parent/inventory-api"
+central=$(mktemp -d)
+network=rust-service-template-smoke-$RANDOM$RANDOM
+postgres=rust-service-template-postgres-$RANDOM$RANDOM
+rabbitmq=rust-service-template-rabbitmq-$RANDOM$RANDOM
+app=
+trap '[[ -z $app ]] || docker rm --force "$app" >/dev/null 2>&1 || true; docker rm --force "$rabbitmq" "$postgres" >/dev/null 2>&1 || true; docker network rm "$network" >/dev/null 2>&1 || true; rm -rf "$central"' EXIT
+
+rm -rf "$fixture_parent"
+cargo generate --path "$root" --destination "$fixture_parent" --name inventory-api \
+  --define service_name=inventory-api \
+  --define service_slug=inventory-api \
+  --define repository_owner=feddericovonwernich
+
+git -C "$service" init -q
+git -C "$service" config user.email template@example.invalid
+git -C "$service" config user.name template
+git -C "$service" add .
+git -C "$service" commit -qm 'template verification fixture'
+
+git clone --depth 1 --branch main https://github.com/feddericovonwernich/rust-service-workflows.git \
+  "$central/workflows"
+"$central/workflows/scripts/quality-gate" "$service" "$service/target/quality/quality-evidence.json"
+
+image=rust-service-template-verify:local
+docker build --tag "$image" "$service"
+trivy image --scanners vuln --format json --output "$service/target/trivy-image.json" "$image"
+jq -e 'all(.Results[]?.Vulnerabilities[]?; .Severity != "HIGH" and .Severity != "CRITICAL")' \
+  "$service/target/trivy-image.json"
+syft "$image" -o spdx-json="$service/target/sbom.spdx.json"
+
+docker network create "$network" >/dev/null
+docker run --detach --name "$postgres" --network "$network" --network-alias postgres \
+  --env POSTGRES_USER=service --env POSTGRES_PASSWORD=service --env POSTGRES_DB=service \
+  postgres:17.2-alpine >/dev/null
+docker run --detach --name "$rabbitmq" --network "$network" --network-alias rabbitmq \
+  --env RABBITMQ_DEFAULT_USER=service --env RABBITMQ_DEFAULT_PASS=service \
+  rabbitmq:4.1-alpine >/dev/null
+
+for _ in {1..30}; do
+  docker exec "$postgres" pg_isready --username=service --dbname=service >/dev/null 2>&1 && break
+  sleep 1
+done
+docker exec "$postgres" pg_isready --username=service --dbname=service >/dev/null
+
+for _ in {1..30}; do
+  docker exec "$rabbitmq" rabbitmq-diagnostics -q ping >/dev/null 2>&1 && break
+  sleep 1
+done
+docker exec "$rabbitmq" rabbitmq-diagnostics -q ping >/dev/null
+
+app=$(docker run --detach --name rust-service-template-app-$RANDOM$RANDOM \
+  --network "$network" --publish 127.0.0.1::8080 \
+  --env SERVICE_DATABASE_URL=postgres://service:service@postgres/service \
+  --env SERVICE_RABBITMQ_URL=amqp://service:service@rabbitmq:5672/%2f \
+  --env SERVICE_OTLP_ENDPOINT=http://otel-collector:4318/v1/traces \
+  "$image")
+app_address=$(docker port "$app" 8080/tcp)
+for _ in {1..30}; do
+  curl --fail --silent --show-error "http://$app_address/health/ready" >/dev/null && exit 0
+  docker inspect "$app" | jq -e '.[0].State.Running' >/dev/null || break
+  sleep 1
+done
+docker logs "$app" >&2 || true
+exit 1

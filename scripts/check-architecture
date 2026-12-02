@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+command -v arch-lint >/dev/null || { echo "arch-lint 0.11.0 is required" >&2; exit 1; }
+[[ "$(arch-lint --version)" == "arch-lint 0.11.0" ]] || { echo "arch-lint 0.11.0 is required" >&2; exit 1; }
+arch-lint check . --config arch-lint.toml
+fixture_output=$(mktemp)
+trap 'rm -f "$fixture_output"' EXIT
+if arch-lint check tests/fixtures/architecture-invalid --config tests/fixtures/architecture-invalid/arch-lint.toml >"$fixture_output" 2>&1; then
+  echo "invalid architecture fixture unexpectedly passed" >&2
+  exit 1
+fi
+grep -Fq "Application may not depend on outbound adapters." "$fixture_output" || {
+  cat "$fixture_output" >&2
+  echo "invalid architecture fixture did not report the expected violation" >&2
+  exit 1
+}

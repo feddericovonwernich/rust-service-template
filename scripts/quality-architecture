@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p target/quality
+scripts/check-architecture > target/quality/architecture.log 2>&1
+printf '%s\n' '{"status":"passed","summary":"Architecture policy and invalid fixture verified","artifacts":["target/quality/architecture.log"]}' > target/quality/architecture.json

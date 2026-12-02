@@ -1,0 +1,15 @@
+preset = "minimal"
+fail_on = "error"
+
+[[scopes]]
+name = "application"
+paths = ["src/application/**"]
+
+[[scopes]]
+name = "outbound-adapter"
+paths = ["src/adapters/outbound/**"]
+
+[[deny-scope-dep]]
+from = "application"
+to = ["outbound-adapter"]
+message = "Application may not depend on outbound adapters."
