@@ -16,6 +16,9 @@ if grep -Fq "$liquid_open$liquid_open" "$ROOT/scripts/verify-template"; then
   fail 'verify-template contains unescaped Liquid syntax that breaks cargo-generate'
 fi
 
+grep -Fqx 'name = "{{ service_slug }}"' "$ROOT/Cargo.lock" ||
+  fail 'Cargo.lock root package name is not templated'
+
 make_fake_git() {
   local bin=$1
   mkdir -p "$bin"
