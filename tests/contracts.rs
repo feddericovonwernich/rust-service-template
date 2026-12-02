@@ -21,7 +21,10 @@ fn protobuf_event_round_trips_binary_payload() {
         payload: vec![0, 0x80, 0xff],
     };
     let encoded = event.encode_to_vec();
-    assert_eq!(contracts::service::v1::Event::decode(encoded.as_slice()).unwrap(), event);
+    assert_eq!(
+        contracts::service::v1::Event::decode(encoded.as_slice()).unwrap(),
+        event
+    );
 }
 
 #[test]

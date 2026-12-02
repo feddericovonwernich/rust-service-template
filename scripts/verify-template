@@ -63,7 +63,7 @@ app=$(docker run --detach --name rust-service-template-app-$RANDOM$RANDOM \
 app_address=$(docker port "$app" 8080/tcp)
 for _ in {1..30}; do
   curl --fail --silent --show-error "http://$app_address/health/ready" >/dev/null && exit 0
-  [[ $(docker inspect --format '{{.State.Running}}' "$app") == true ]] || break
+  docker inspect "$app" | jq -e '.[0].State.Running' >/dev/null || break
   sleep 1
 done
 docker logs "$app" >&2 || true

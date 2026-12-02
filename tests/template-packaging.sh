@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 HOOK="$ROOT/.githooks/pre-commit"
+
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
@@ -10,6 +11,10 @@ fail() {
   printf 'FAIL: %s\n' "$*" >&2
   exit 1
 }
+liquid_open='{'
+if grep -Fq "$liquid_open$liquid_open" "$ROOT/scripts/verify-template"; then
+  fail 'verify-template contains unescaped Liquid syntax that breaks cargo-generate'
+fi
 
 make_fake_git() {
   local bin=$1
