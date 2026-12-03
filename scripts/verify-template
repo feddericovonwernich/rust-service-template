@@ -2,7 +2,7 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-fixture_parent=${1:-"$root/target/template-fixture"}
+fixture_parent=${1:-"$(mktemp -d "${TMPDIR:-/tmp}/rust-service-template-fixture.XXXXXX")"}
 service="$fixture_parent/inventory-api"
 central=$(mktemp -d)
 network=rust-service-template-smoke-$RANDOM$RANDOM
@@ -11,7 +11,8 @@ rabbitmq=rust-service-template-rabbitmq-$RANDOM$RANDOM
 app=
 trap '[[ -z $app ]] || docker rm --force "$app" >/dev/null 2>&1 || true; docker rm --force "$rabbitmq" "$postgres" >/dev/null 2>&1 || true; docker network rm "$network" >/dev/null 2>&1 || true; rm -rf "$central"' EXIT
 
-rm -rf "$fixture_parent"
+rm -rf "$service"
+mkdir -p "$fixture_parent"
 cargo generate --path "$root" --destination "$fixture_parent" --name inventory-api \
   --define service_name=inventory-api \
   --define service_slug=inventory-api \
