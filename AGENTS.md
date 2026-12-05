@@ -20,7 +20,6 @@ This guide is authored in the `cargo-generate` template and copied into generate
 - Read the relevant design, code, message/API contracts, and existing decisions before proposing a change.
 - Put service behavior and acceptance scenarios in `docs/use-cases/` when the task calls for documenting them.
 - Put durable architecture decisions in `docs/decisions/` as short ADRs. Record the context, decision, and consequences; routine implementation choices do not need an ADR.
-- Put implementation plans in `docs/superpowers/plans/` when a plan is requested. Do not create plans, use cases, or ADRs for unrelated task types.
 - Keep plans traceable to the user request and identify open assumptions; do not silently decide business behavior.
 
 ## When implementing
