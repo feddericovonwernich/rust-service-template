@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 HOOK="$ROOT/.githooks/pre-commit"
+QUALITY_WORKFLOW="$ROOT/.github/workflows/quality.yml"
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
@@ -15,6 +16,8 @@ liquid_open='{'
 if grep -Fq "$liquid_open$liquid_open" "$ROOT/scripts/verify-template"; then
   fail 'verify-template contains unescaped Liquid syntax that breaks cargo-generate'
 fi
+grep -Fq 'generate-template: true' "$QUALITY_WORKFLOW" ||
+  fail 'quality workflow does not request generated-service checks'
 
 grep -Fqx 'name = "{{ service_slug }}"' "$ROOT/Cargo.lock" ||
   fail 'Cargo.lock root package name is not templated'
@@ -85,6 +88,8 @@ cargo generate --path "$ROOT" --destination "$generated_parent" --name inventory
   --define service_slug=inventory-api \
   --define repository_owner=feddericovonwernich
 generated="$generated_parent/inventory-api"
+cargo metadata --no-deps --format-version 1 --locked --manifest-path "$generated/Cargo.toml" \
+  > "$TMP/metadata.json" || fail 'generated service Cargo manifest is invalid'
 mutation_workflow="$generated/.github/workflows/mutation.yml"
 [[ -f $mutation_workflow ]] || fail 'generated service omitted the manual mutation workflow'
 grep -Fq 'workflow_dispatch:' "$mutation_workflow" ||
