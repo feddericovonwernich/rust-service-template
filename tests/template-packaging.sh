@@ -78,4 +78,20 @@ mapfile -t gate_call < "$TMP/gate-call"
 [[ ${gate_call[1]} == */quality-evidence.json ]] || fail 'gate did not receive temporary evidence path'
 [[ ! -e $(cat "$TMP/clone-destination") ]] || fail 'central checkout was not removed'
 
+generated_parent="$TMP/generated"
+mkdir -p "$generated_parent"
+cargo generate --path "$ROOT" --destination "$generated_parent" --name inventory-api \
+  --define service_name=inventory-api \
+  --define service_slug=inventory-api \
+  --define repository_owner=feddericovonwernich
+generated="$generated_parent/inventory-api"
+mutation_workflow="$generated/.github/workflows/mutation.yml"
+[[ -f $mutation_workflow ]] || fail 'generated service omitted the manual mutation workflow'
+grep -Fq 'workflow_dispatch:' "$mutation_workflow" ||
+  fail 'generated mutation workflow is not manually triggered'
+if grep -Eq '^[[:space:]]*(pull_request|push):' "$mutation_workflow"; then
+  fail 'generated mutation workflow runs automatically'
+fi
+grep -Fq 'rust-service-workflows/.github/workflows/mutation.yml@main' "$mutation_workflow" ||
+  fail 'generated mutation workflow does not call central workflow main'
 printf '%s\n' 'template packaging tests passed'

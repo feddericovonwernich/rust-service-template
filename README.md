@@ -27,6 +27,8 @@ git config core.hooksPath .githooks
 
 Pull requests call the central quality workflow with read-only contents and pull-request permissions. The central workflow checks owner approval only when `.quality-exceptions.json` changes. The image publisher runs for `main` pushes and manual dispatches; it receives no caller-controlled source identity inputs, so a dispatch publishes only its selected branch and SHA tags.
 
+Mutation testing is not part of pull-request or pre-commit checks. To assess a revision, select the service branch in Actions and manually run `mutation`; it uses the pinned `cargo-mutants` version and enforces the 80% production-score threshold.
+
 Before using a generated repository, configure its `main` ruleset to require pull requests and these central checks, while disabling direct and force pushes:
 
 - `central-ci / shell`

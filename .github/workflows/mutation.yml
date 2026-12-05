@@ -1,0 +1,13 @@
+name: mutation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mutation:
+    uses: feddericovonwernich/rust-service-workflows/.github/workflows/mutation.yml@main # zizmor: ignore[unpinned-uses] Required mutable central workflow.
+    permissions:
+      contents: read
