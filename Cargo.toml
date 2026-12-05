@@ -7,6 +7,9 @@ description = "{{ service_name }}"
 repository = "https://github.com/{{ repository_owner }}/{{ service_slug }}"
 publish = false
 
+[lib]
+name = "service"
+
 [dependencies]
 axum = "=0.8.9"
 figment = { version = "=0.10.19", features = ["env", "toml"] }

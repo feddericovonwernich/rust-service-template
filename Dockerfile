@@ -8,6 +8,7 @@ FROM debian:bookworm-slim
 
 RUN useradd --system --create-home --uid 10001 service
 COPY --from=build /service/target/release/{{ service_slug }} /usr/local/bin/service
+COPY WEBPKI-ROOT-CERTS-LICENSE.txt /usr/share/licenses/webpki-root-certs/CDLA-Permissive-2.0.txt
 
 USER service
 EXPOSE 8080

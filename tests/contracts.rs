@@ -1,17 +1,5 @@
-#![allow(dead_code)]
-
-#[path = "../src/config.rs"]
-mod config;
-#[path = "../src/contracts/mod.rs"]
-mod contracts;
-#[path = "../src/http/mod.rs"]
-mod http;
-#[path = "../src/startup.rs"]
-mod startup;
-#[path = "../src/telemetry.rs"]
-mod telemetry;
-
 use prost::Message;
+use service::{contracts, http};
 
 #[test]
 fn protobuf_event_round_trips_binary_payload() {

@@ -1,10 +1,6 @@
-#[allow(dead_code)]
-#[path = "../src/config.rs"]
-mod config;
-
 use std::{env, sync::Mutex};
 
-use config::{Config, ConfigError};
+use service::config::{Config, ConfigError};
 
 static ENVIRONMENT: Mutex<()> = Mutex::new(());
 
@@ -98,5 +94,32 @@ fn development_profile_sets_loopback_bind_address() {
         let config = Config::load().unwrap();
 
         assert_eq!(config.bind_address.to_string(), "127.0.0.1:8080");
+    });
+}
+
+#[test]
+fn rejects_a_missing_database_url() {
+    with_environment(|| {
+        unsafe { env::set_var("SERVICE_OTLP_ENDPOINT", "http://collector:4318") };
+
+        let error = Config::load().unwrap_err();
+
+        assert_eq!(error, ConfigError::MissingDatabaseUrl);
+        assert_eq!(error.to_string(), "database URL is required");
+    });
+}
+
+#[test]
+fn rejects_an_invalid_bind_address_as_invalid_configuration() {
+    with_environment(|| {
+        unsafe { env::set_var("SERVICE_OTLP_ENDPOINT", "http://collector:4318") };
+        unsafe { env::set_var("SERVICE_DATABASE_URL", "postgres://database/service") };
+        unsafe { env::set_var("SERVICE_RABBITMQ_URL", "amqp://broker/service") };
+        unsafe { env::set_var("SERVICE_BIND_ADDRESS", "not-an-address") };
+
+        let error = Config::load().unwrap_err();
+
+        assert_eq!(error, ConfigError::InvalidConfiguration);
+        assert_eq!(error.to_string(), "invalid service configuration");
     });
 }

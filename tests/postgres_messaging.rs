@@ -1,16 +1,5 @@
-#![allow(dead_code)]
-
-#[path = "../src/config.rs"]
-mod config;
-#[path = "../src/http/mod.rs"]
-mod http;
-#[path = "../src/startup.rs"]
-mod startup;
-#[path = "../src/telemetry.rs"]
-mod telemetry;
-
 use sqlx::PgPool;
-use startup::postgres::{InboxStore, OutboxStore, connect};
+use service::startup::postgres::{InboxStore, OutboxStore, connect};
 use testcontainers::{GenericImage, ImageExt, core::WaitFor, runners::AsyncRunner};
 
 async fn database_url() -> (String, testcontainers::ContainerAsync<GenericImage>) {
