@@ -40,12 +40,12 @@ case $1 in
     destination=${!#}
     printf '%s\n' "$destination" > "$CLONE_DESTINATION"
     mkdir -p "$destination/scripts"
-    cat > "$destination/scripts/quality-gate" <<'GATE'
+    cat > "$destination/scripts/run-quality" <<'GATE'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$1" "$2" > "$GATE_CALL"
 GATE
-    chmod +x "$destination/scripts/quality-gate"
+    chmod +x "$destination/scripts/run-quality"
     ;;
   *)
     exit 1

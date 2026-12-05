@@ -3,6 +3,7 @@ set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 fixture_parent=${1:-"$(mktemp -d "${TMPDIR:-/tmp}/rust-service-template-fixture.XXXXXX")"}
+fixture_parent=$(realpath -m "$fixture_parent")
 service="$fixture_parent/inventory-api"
 central=$(mktemp -d)
 network=rust-service-template-smoke-$RANDOM$RANDOM
@@ -13,7 +14,10 @@ trap '[[ -z $app ]] || docker rm --force "$app" >/dev/null 2>&1 || true; docker 
 
 rm -rf "$service"
 mkdir -p "$fixture_parent"
-cargo generate --path "$root" --destination "$fixture_parent" --name inventory-api \
+git clone --depth 1 --branch main https://github.com/feddericovonwernich/rust-service-workflows.git \
+  "$central/workflows"
+"$central/workflows/scripts/run-quality" --exec "$root" "$fixture_parent" -- \
+  cargo +1.100.0 generate --path "$root" --destination "$fixture_parent" --name inventory-api \
   --define service_name=inventory-api \
   --define service_slug=inventory-api \
   --define repository_owner=feddericovonwernich
@@ -24,9 +28,7 @@ git -C "$service" config user.name template
 git -C "$service" add .
 git -C "$service" commit -qm 'template verification fixture'
 
-git clone --depth 1 --branch main https://github.com/feddericovonwernich/rust-service-workflows.git \
-  "$central/workflows"
-"$central/workflows/scripts/quality-gate" "$service" "$service/target/quality/quality-evidence.json"
+"$central/workflows/scripts/run-quality" "$service" "$service/target/quality/quality-evidence.json"
 
 image=rust-service-template-verify:local
 docker build --tag "$image" "$service"

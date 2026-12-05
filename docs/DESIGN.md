@@ -50,7 +50,7 @@ All versions below were current stable releases on 2026-11-28. Where crates.io d
 | prost and prost-build | 0.14.6 | [crates.io](https://crates.io/crates/prost/0.14.6) |
 | Testcontainers | 0.28.0 | [crates.io](https://crates.io/crates/testcontainers/0.28.0) |
 | cargo-generate | 0.26.0 | [crates.io](https://crates.io/crates/cargo-generate/0.26.0) |
-| Buf | 1.75.0 | [release](https://github.com/bufbuild/buf/releases/tag/v1.75.0) |
+| Buf | 1.76.0 | [release](https://github.com/bufbuild/buf/releases/tag/v1.76.0) |
 | arch-lint | 0.11.0 | [crates.io](https://crates.io/crates/arch-lint/0.11.0) |
 | oasdiff | 1.41.0 | [release](https://github.com/oasdiff/oasdiff/releases/tag/v1.41.0) |
 
