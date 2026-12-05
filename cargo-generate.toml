@@ -1,5 +1,4 @@
 [template]
-ignore = [".superpowers"]
 
 [placeholders]
 service_name = { type = "string", prompt = "Service name", regex = "^[a-z][a-z0-9-]*$" }
