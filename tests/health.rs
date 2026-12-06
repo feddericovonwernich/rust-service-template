@@ -1,19 +1,8 @@
-#![allow(dead_code)]
-
-#[path = "../src/config.rs"]
-mod config;
-#[path = "../src/http/mod.rs"]
-mod http;
-#[path = "../src/startup.rs"]
-mod startup;
-#[path = "../src/telemetry.rs"]
-mod telemetry;
-
 use axum::{
     body::{Body, to_bytes},
     http::{Request, StatusCode},
 };
-use startup::{postgres::connect, rabbitmq::RabbitMqPublisher};
+use service::startup::{self, postgres::connect, rabbitmq::RabbitMqPublisher};
 use testcontainers::{GenericImage, ImageExt, core::WaitFor, runners::AsyncRunner};
 use tower::ServiceExt;
 

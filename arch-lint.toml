@@ -25,7 +25,7 @@ paths = ["src/adapters/outbound/**"]
 
 [[scopes]]
 name = "bootstrap"
-paths = ["src/main.rs", "src/startup.rs", "src/config.rs", "src/telemetry.rs", "src/http/**"]
+paths = ["src/lib.rs", "src/main.rs", "src/startup.rs", "src/config.rs", "src/telemetry.rs", "src/http/**"]
 
 [[deny-scope-dep]]
 from = "domain"

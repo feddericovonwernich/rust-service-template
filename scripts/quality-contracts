@@ -2,8 +2,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p target/quality
-command -v buf >/dev/null || { echo "buf 1.75.0 is required" >&2; exit 1; }
-[[ "$(buf --version)" == "1.75.0" ]] || { echo "buf 1.75.0 is required" >&2; exit 1; }
+command -v buf >/dev/null || { echo "buf 1.76.0 is required" >&2; exit 1; }
+[[ "$(buf --version)" == "1.76.0" ]] || { echo "buf 1.76.0 is required" >&2; exit 1; }
 command -v oasdiff >/dev/null || { echo "oasdiff 1.41.0 is required" >&2; exit 1; }
 [[ "$(oasdiff --version)" == *"1.41.0"* ]] || { echo "oasdiff 1.41.0 is required" >&2; exit 1; }
 buf lint

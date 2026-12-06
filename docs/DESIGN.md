@@ -50,18 +50,18 @@ All versions below were current stable releases on 2026-11-28. Where crates.io d
 | prost and prost-build | 0.14.6 | [crates.io](https://crates.io/crates/prost/0.14.6) |
 | Testcontainers | 0.28.0 | [crates.io](https://crates.io/crates/testcontainers/0.28.0) |
 | cargo-generate | 0.26.0 | [crates.io](https://crates.io/crates/cargo-generate/0.26.0) |
-| Buf | 1.75.0 | [release](https://github.com/bufbuild/buf/releases/tag/v1.75.0) |
+| Buf | 1.76.0 | [release](https://github.com/bufbuild/buf/releases/tag/v1.76.0) |
 | arch-lint | 0.11.0 | [crates.io](https://crates.io/crates/arch-lint/0.11.0) |
 | oasdiff | 1.41.0 | [release](https://github.com/oasdiff/oasdiff/releases/tag/v1.41.0) |
 
-`cargo-llvm-cov` [0.9.2](https://github.com/taiki-e/cargo-llvm-cov/releases/tag/v0.9.2) and `cargo-mutants` [27.1.0](https://github.com/sourcefrog/cargo-mutants/releases/tag/v27.1.0) are pinned to their upstream releases.
+`cargo-llvm-cov` [0.9.2](https://github.com/taiki-e/cargo-llvm-cov/releases/tag/v0.9.2) and `cargo-mutants` [27.1.0](https://github.com/sourcefrog/cargo-mutants/releases/tag/v27.1.0) are pinned to their upstream releases; `cargo-mutants` is used only by the manually triggered mutation workflow.
 
 
 ## Quality and artifact policy
 
-The public central workflows repository is `feddericovonwernich/rust-service-workflows`; template callers use reusable workflow references at `@main`. The local pre-commit hook fetches the central quality-gate script from `main` on every invocation and fails closed if unavailable. See that repository's `docs/QUALITY-POLICY.md` for the single quality/security policy.
+The public central workflows repository is `feddericovonwernich/rust-service-workflows`; template callers use reusable workflow references at `@main`. The local pre-commit hook shallow-clones the public central repository from `main` on every invocation and runs the gate from that checkout so its JSON Schema and central deny policy are present. The hook fails closed if the clone or gate fails. See that repository's `docs/QUALITY-POLICY.md` for the single quality/security policy.
 
-Required quality includes format, check/build, clippy, tests, Testcontainers, coverage strictly above 80%, mutation score at least 80%, contract checks, dependency checks, architecture checks, and machine-readable evidence. Dependency/image scans fail on HIGH/CRITICAL; license allowlist is MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, and Unicode-3.0, with explicit expiring exceptions. A service PR changing `.quality-exceptions.json` requires repository-owner approval on the latest PR head, verified by central CI; ordinary code PRs remain automated. Local pre-commit validates exception fields/expiry but cannot verify remote review state. Service `main` must require PRs and the central quality check, with direct/force pushes disabled.
+Required fast-gate quality includes format, check/build, clippy, tests, Testcontainers, coverage strictly above 80%, contract checks, dependency checks, architecture checks, and machine-readable evidence. The separate manually triggered mutation workflow requires a production mutation score of at least 80%; its results are not part of PR or pre-commit evidence. Dependency/image scans fail on HIGH/CRITICAL; license allowlist is MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, and Unicode-3.0, with explicit expiring exceptions. A service PR changing `.quality-exceptions.json` requires repository-owner approval on the latest PR head, verified by central CI; ordinary code PRs remain automated. Local pre-commit validates exception fields/expiry but cannot verify remote review state. Service `main` must require PRs and the central quality check, with direct/force pushes disabled.
 
 Image identity is `ghcr.io/feddericovonwernich/<service-repo>`. Main publishes `main` and `sha-<full-sha>`. Manual dispatch on any selected branch publishes `branch-<slug>-<full-sha>` and `sha-<full-sha>`, never `main`. Branch-dispatch images are unreviewed development artifacts.
 

@@ -1,13 +1,6 @@
-mod config;
-mod contracts;
-mod http;
-mod startup;
-mod telemetry;
-
 use std::env;
 
-use config::Config;
-use telemetry::Telemetry;
+use service::{config::Config, startup, telemetry::Telemetry};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {

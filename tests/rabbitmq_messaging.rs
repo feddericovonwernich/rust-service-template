@@ -1,27 +1,18 @@
-#![allow(dead_code)]
-
-#[path = "../src/config.rs"]
-mod config;
-#[path = "../src/http/mod.rs"]
-mod http;
-#[path = "../src/startup.rs"]
-mod startup;
-#[path = "../src/telemetry.rs"]
-mod telemetry;
-
 use std::{
+    env,
     error::Error,
     fmt,
     future::Future,
+    process::Command,
     sync::{
         Mutex,
         atomic::{AtomicUsize, Ordering},
     },
 };
 
-use lapin::BasicProperties;
 use sqlx::{PgConnection, PgPool};
-use startup::{
+use service::startup::{
+    self,
     message_handler::{IncomingMessage, MessageHandler, MessageUnitOfWork},
     messaging::{PostgresUnitOfWorkFactory, RabbitMqConsumer},
     outbox_dispatch::{OutboxDispatcher, OutboxMessage},
@@ -69,6 +60,18 @@ async fn rabbitmq_url() -> (String, testcontainers::ContainerAsync<GenericImage>
     (format!("amqp://127.0.0.1:{port}/%2f"), container)
 }
 
+async fn open_rabbitmq_channel(url: &str) -> (lapin::Connection, lapin::Channel) {
+    let connection =
+        lapin::Connection::connect(url, lapin::ConnectionProperties::default())
+            .await
+            .expect("RabbitMQ test connection opens");
+    let channel = connection
+        .create_channel()
+        .await
+        .expect("RabbitMQ test channel opens");
+    (connection, channel)
+}
+
 async fn pool() -> (PgPool, testcontainers::ContainerAsync<GenericImage>) {
     let (url, container) = database_url().await;
     (
@@ -102,29 +105,6 @@ impl OutboxDispatcher for RejectingDispatcher {
     }
 }
 
-struct UnroutableDispatcher {
-    publisher: RabbitMqPublisher,
-}
-
-impl OutboxDispatcher for UnroutableDispatcher {
-    type Error = startup::rabbitmq::RabbitMqError;
-
-    #[allow(clippy::manual_async_fn)]
-    fn dispatch(
-        &self,
-        message: OutboxMessage,
-    ) -> impl Future<Output = Result<(), Self::Error>> + Send {
-        async move {
-            self.publisher
-                .publish_raw_to_queue(
-                    "service.messages.missing",
-                    &message.payload,
-                    BasicProperties::default(),
-                )
-                .await
-        }
-    }
-}
 
 #[derive(Debug)]
 struct HandlerError;
@@ -316,10 +296,18 @@ async fn mandatory_unroutable_publish_leaves_the_outbox_message_pending() {
         .await
         .expect("outbox message is persisted");
     transaction.commit().await.expect("transaction commits");
+    let (_connection, channel) = open_rabbitmq_channel(&rabbitmq_url).await;
+    channel
+        .queue_delete(
+            PRIMARY_QUEUE.into(),
+            lapin::options::QueueDeleteOptions::default(),
+        )
+        .await
+        .expect("primary queue deletion succeeds");
 
     let mut transaction = pool.begin().await.expect("transaction starts");
     assert!(
-        OutboxStore::dispatch_next(&mut transaction, &UnroutableDispatcher { publisher },)
+        OutboxStore::dispatch_next(&mut transaction, &publisher)
             .await
             .is_err()
     );
@@ -440,8 +428,8 @@ async fn non_utf8_payload_round_trips_through_outbox_delivery_retry_and_dead_let
         vec![payload.clone(); 4]
     );
 
-    let dead_letter = publisher
-        .channel()
+    let (_connection, channel) = open_rabbitmq_channel(&rabbitmq_url).await;
+    let dead_letter = channel
         .basic_get(
             startup::rabbitmq::DEAD_LETTER_QUEUE.into(),
             lapin::options::BasicGetOptions::default(),
@@ -776,10 +764,27 @@ async fn malformed_message_is_confirmed_to_dead_letter_before_acknowledgement() 
         .await
         .expect("consumer connects");
 
-    publisher
-        .publish_raw_to_queue(PRIMARY_QUEUE, b"not-json", BasicProperties::default())
+    let (_connection, channel) = open_rabbitmq_channel(&rabbitmq_url).await;
+    channel
+        .confirm_select(lapin::options::ConfirmSelectOptions::default())
         .await
-        .expect("malformed message is published");
+        .expect("RabbitMQ publisher confirms are enabled");
+    let confirmation = channel
+        .basic_publish(
+            "".into(),
+            PRIMARY_QUEUE.into(),
+            lapin::options::BasicPublishOptions {
+                mandatory: true,
+                ..Default::default()
+            },
+            b"not-json",
+            lapin::BasicProperties::default(),
+        )
+        .await
+        .expect("malformed message publish starts")
+        .await
+        .expect("malformed message publish is confirmed");
+    assert!(confirmation.is_ack());
     assert!(
         consumer
             .consume_one(&CountingHandler::new(0))
@@ -893,4 +898,60 @@ async fn consumer_loop_runs_the_injected_handler() {
         .is_err()
     );
     assert_eq!(domain_effect_count(&pool).await, 1);
+}
+
+fn service_command() -> Command {
+    let mut command = Command::new(env!(concat!(
+        "CARGO_BIN_EXE_",
+        env!("CARGO_PKG_NAME")
+    )));
+    for (key, _) in env::vars_os() {
+        if key.to_string_lossy().starts_with("OTEL_") {
+            command.env_remove(key);
+        }
+    }
+    command
+}
+
+#[tokio::test]
+async fn redrive_cli_succeeds_when_the_dead_letter_queue_is_empty() {
+    let (rabbitmq_url, _rabbitmq) = rabbitmq_url().await;
+    let output = service_command()
+    .arg("--redrive-dead-letters")
+    .env("SERVICE_PROFILE", "production")
+    .env("SERVICE_OTLP_ENDPOINT", "http://127.0.0.1:4318/v1/traces")
+    .env(
+        "SERVICE_DATABASE_URL",
+        "postgres://unused:unused@127.0.0.1:1/service",
+    )
+    .env("SERVICE_RABBITMQ_URL", rabbitmq_url)
+    .env("SERVICE_BIND_ADDRESS", "127.0.0.1:0")
+    .output()
+    .expect("redrive command starts");
+
+    assert!(
+        output.status.success(),
+        "redrive command failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn service_cli_exits_when_postgres_is_unavailable() {
+    let output = service_command()
+    .env("SERVICE_PROFILE", "production")
+    .env("SERVICE_OTLP_ENDPOINT", "http://127.0.0.1:4318/v1/traces")
+    .env(
+        "SERVICE_DATABASE_URL",
+        "postgres://unused:unused@127.0.0.1:1/service?connect_timeout=1",
+    )
+    .env("SERVICE_RABBITMQ_URL", "amqp://guest:guest@127.0.0.1:5672/%2f")
+    .env("SERVICE_BIND_ADDRESS", "127.0.0.1:0")
+    .output()
+    .expect("service command starts");
+
+    assert!(
+        !output.status.success(),
+        "service unexpectedly started without PostgreSQL"
+    );
 }
