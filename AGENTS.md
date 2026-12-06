@@ -5,7 +5,6 @@ This guide is authored in the `cargo-generate` template and copied into generate
 ## If working on the template source
 
 - Template architecture and conventions: [`docs/DESIGN.md`](docs/DESIGN.md).
-- Persistent template work and completion evidence: [`docs/ROADMAP.md`](docs/ROADMAP.md) and [`docs/superpowers/plans/2026-11-28-rust-service-template.md`](docs/superpowers/plans/2026-11-28-rust-service-template.md).
 - Keep the template business-neutral. Do not invent domain workflows, contracts, or no-op handlers to make an example appear complete.
 - For changes that affect generated output, generate a fresh service fixture and verify the rendered files; use `tests/template-packaging.sh` for packaging behavior and `scripts/verify-template` for full gate and image smoke verification.
 
@@ -40,7 +39,7 @@ This guide is authored in the `cargo-generate` template and copied into generate
 
 ## When documenting
 
-- Update the closest existing document; use `docs/use-cases/` for service behavior, `docs/decisions/` for durable architecture decisions, and `docs/superpowers/plans/` for requested implementation plans.
+- Update the closest existing document; use `docs/use-cases/` for service behavior and `docs/decisions/` for durable architecture decisions.
 - Keep documentation user- and maintainer-facing. Avoid session logs, duplicate policy, and implementation details that can be read directly from code.
 
 ## Verification
