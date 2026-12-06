@@ -23,6 +23,7 @@ This guide is authored in the `cargo-generate` template and copied into generate
 - RabbitMQ queue names such as `service.messages` are fixed in the adapter. Services sharing a virtual host must use distinct queue names or separate virtual hosts to avoid competing for messages.
 - Database migrations are in [`migrations/`](migrations/); message definitions are in [`proto/`](proto/). OpenAPI and Protobuf compatibility baselines are in [`tests/fixtures/`](tests/fixtures/); run [`scripts/quality-contracts`](scripts/quality-contracts) for contract checks.
 - PR checks and image publication call central workflows from [`.github/workflows/`](.github/workflows/). Main publishes to GHCR; manual dispatch publishes branch- and SHA-tagged images. See [`README.md`](README.md) and the [central policy](https://github.com/feddericovonwernich/service-workflows/blob/main/docs/QUALITY-POLICY.md) for details.
+- The central repository pins its quality-tools image in [`scripts/quality-tools-image`](https://github.com/feddericovonwernich/service-workflows/blob/main/scripts/quality-tools-image); the image's registry path may differ from the repository name.
 
 ## When planning or designing
 
