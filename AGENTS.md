@@ -13,7 +13,7 @@ This guide is authored in the `cargo-generate` template and copied into generate
 
 - The service is one bounded context and one standalone Cargo package. Follow its `docs/DESIGN.md`; do not add shared source dependencies between services.
 - Read service requirements, message/API contracts, and relevant existing decisions before changing behavior.
-- Central quality/security policy: [`rust-service-workflows/docs/QUALITY-POLICY.md`](https://github.com/feddericovonwernich/rust-service-workflows/blob/main/docs/QUALITY-POLICY.md).
+- Central quality/security policy: [`service-workflows/docs/QUALITY-POLICY.md`](https://github.com/feddericovonwernich/service-workflows/blob/main/docs/QUALITY-POLICY.md).
 
 ## Service orientation
 
@@ -22,7 +22,8 @@ This guide is authored in the `cargo-generate` template and copied into generate
 - The PostgreSQL [`inbox`](src/adapters/outbound/postgres/inbox.rs) and [`outbox`](src/adapters/outbound/postgres/outbox.rs) support idempotency and transactional delivery. The [RabbitMQ adapter](src/adapters/outbound/rabbitmq/mod.rs) defines retry, dead-letter, and redrive behavior. Delivery is at least once, not exactly once.
 - RabbitMQ queue names such as `service.messages` are fixed in the adapter. Services sharing a virtual host must use distinct queue names or separate virtual hosts to avoid competing for messages.
 - Database migrations are in [`migrations/`](migrations/); message definitions are in [`proto/`](proto/). OpenAPI and Protobuf compatibility baselines are in [`tests/fixtures/`](tests/fixtures/); run [`scripts/quality-contracts`](scripts/quality-contracts) for contract checks.
-- PR checks and image publication call central workflows from [`.github/workflows/`](.github/workflows/). Main publishes to GHCR; manual dispatch publishes branch- and SHA-tagged images. See [`README.md`](README.md) and the [central policy](https://github.com/feddericovonwernich/rust-service-workflows/blob/main/docs/QUALITY-POLICY.md) for details.
+- PR checks and image publication call central workflows from [`.github/workflows/`](.github/workflows/). Main publishes to GHCR; manual dispatch publishes branch- and SHA-tagged images. See [`README.md`](README.md) and the [central policy](https://github.com/feddericovonwernich/service-workflows/blob/main/docs/QUALITY-POLICY.md) for details.
+- The central repository pins its quality-tools image in [`scripts/quality-tools-image`](https://github.com/feddericovonwernich/service-workflows/blob/main/scripts/quality-tools-image); the image's registry path may differ from the repository name.
 
 ## When planning or designing
 

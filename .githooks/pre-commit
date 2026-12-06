@@ -5,7 +5,7 @@ service_root=$(git rev-parse --show-toplevel)
 temporary_directory=$(mktemp -d)
 trap 'rm -rf "$temporary_directory"' EXIT
 
-git clone --depth 1 --branch main https://github.com/feddericovonwernich/rust-service-workflows.git \
+git clone --depth 1 --branch main https://github.com/feddericovonwernich/service-workflows.git \
   "$temporary_directory/workflows"
 "$temporary_directory/workflows/scripts/run-quality" \
   "$service_root" "$temporary_directory/quality-evidence.json"

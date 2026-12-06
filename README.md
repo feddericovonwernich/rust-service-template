@@ -48,4 +48,4 @@ It generates a fresh fixture, runs the central quality gate, builds the image, s
 
 - [`docs/DESIGN.md`](docs/DESIGN.md) — approved architecture and service conventions.
 
-The template uses the public reusable workflows in [`feddericovonwernich/rust-service-workflows`](https://github.com/feddericovonwernich/rust-service-workflows). This repository is scaffolding only; business workflows and UI are out of scope.
+The template uses the public reusable workflows in [`feddericovonwernich/service-workflows`](https://github.com/feddericovonwernich/service-workflows). This repository is scaffolding only; business workflows and UI are out of scope.
