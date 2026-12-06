@@ -5,6 +5,7 @@ This guide is authored in the `cargo-generate` template and copied into generate
 ## If working on the template source
 
 - Template architecture and conventions: [`docs/DESIGN.md`](docs/DESIGN.md).
+- Generation instructions are in [`README.md`](README.md); placeholders are defined in [`cargo-generate.toml`](cargo-generate.toml). Generate a service before working on service-specific behavior.
 - Keep the template business-neutral. Do not invent domain workflows, contracts, or no-op handlers to make an example appear complete.
 - For changes that affect generated output, generate a fresh service fixture and verify the rendered files; use `tests/template-packaging.sh` for packaging behavior and `scripts/verify-template` for full gate and image smoke verification.
 
@@ -13,6 +14,15 @@ This guide is authored in the `cargo-generate` template and copied into generate
 - The service is one bounded context and one standalone Cargo package. Follow its `docs/DESIGN.md`; do not add shared source dependencies between services.
 - Read service requirements, message/API contracts, and relevant existing decisions before changing behavior.
 - Central quality/security policy: [`rust-service-workflows/docs/QUALITY-POLICY.md`](https://github.com/feddericovonwernich/rust-service-workflows/blob/main/docs/QUALITY-POLICY.md).
+
+## Service orientation
+
+- [`src/main.rs`](src/main.rs) and [`src/startup.rs`](src/startup.rs) start the service. [`src/config.rs`](src/config.rs) defines configuration, including required `SERVICE_DATABASE_URL`, `SERVICE_RABBITMQ_URL`, and `SERVICE_OTLP_ENDPOINT` variables.
+- Default startup runs HTTP and outbox delivery, not a message consumer. To consume, provide a real handler and unit-of-work factory to `serve_with_consumer`; see [`src/application/message_handler.rs`](src/application/message_handler.rs) and [`src/adapters/inbound/messaging/consumer.rs`](src/adapters/inbound/messaging/consumer.rs).
+- The PostgreSQL [`inbox`](src/adapters/outbound/postgres/inbox.rs) and [`outbox`](src/adapters/outbound/postgres/outbox.rs) support idempotency and transactional delivery. The [RabbitMQ adapter](src/adapters/outbound/rabbitmq/mod.rs) defines retry, dead-letter, and redrive behavior. Delivery is at least once, not exactly once.
+- RabbitMQ queue names such as `service.messages` are fixed in the adapter. Services sharing a virtual host must use distinct queue names or separate virtual hosts to avoid competing for messages.
+- Database migrations are in [`migrations/`](migrations/); message definitions are in [`proto/`](proto/). OpenAPI and Protobuf compatibility baselines are in [`tests/fixtures/`](tests/fixtures/); run [`scripts/quality-contracts`](scripts/quality-contracts) for contract checks.
+- PR checks and image publication call central workflows from [`.github/workflows/`](.github/workflows/). Main publishes to GHCR; manual dispatch publishes branch- and SHA-tagged images. See [`README.md`](README.md) and the [central policy](https://github.com/feddericovonwernich/rust-service-workflows/blob/main/docs/QUALITY-POLICY.md) for details.
 
 ## When planning or designing
 
@@ -45,6 +55,8 @@ This guide is authored in the `cargo-generate` template and copied into generate
 ## Verification
 
 For a generated service, use the pinned toolchain and run the checks relevant to the change. The central quality gate and local pre-commit hook are authoritative; do not replace them with a partial local command and call the gate passed.
+
+Enable the local hook with `git config core.hooksPath .githooks`. Run `scripts/check-architecture` for boundary checks; service-boundary integration tests are in `tests/postgres_messaging.rs` and `tests/rabbitmq_messaging.rs` and require Docker. CI mutation testing runs through the manually dispatched mutation workflow, not the PR gate or hook.
 
 For template-source changes, run `bash tests/template-packaging.sh` when generation or packaging behavior could be affected. For a full generated-fixture verification, use `scripts/verify-template`; it runs the central gate and image smoke checks and may require Docker and the central workflow repository to be available.
 
