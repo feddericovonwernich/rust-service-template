@@ -14,7 +14,7 @@ trap '[[ -z $app ]] || docker rm --force "$app" >/dev/null 2>&1 || true; docker 
 
 rm -rf "$service"
 mkdir -p "$fixture_parent"
-git clone --depth 1 --branch main https://github.com/feddericovonwernich/rust-service-workflows.git \
+git clone --depth 1 --branch main https://github.com/feddericovonwernich/service-workflows.git \
   "$central/workflows"
 "$central/workflows/scripts/run-quality" --exec "$root" "$fixture_parent" -- \
   cargo +1.100.0 generate --path "$root" --destination "$fixture_parent" --name inventory-api \

@@ -8,6 +8,6 @@ permissions:
 
 jobs:
   mutation:
-    uses: feddericovonwernich/rust-service-workflows/.github/workflows/mutation.yml@main # zizmor: ignore[unpinned-uses] Required mutable central workflow.
+    uses: feddericovonwernich/service-workflows/.github/workflows/mutation.yml@main # zizmor: ignore[unpinned-uses] Required mutable central workflow.
     permissions:
       contents: read

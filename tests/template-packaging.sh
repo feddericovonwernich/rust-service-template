@@ -73,7 +73,7 @@ expect_failure env PATH="$bin:$PATH" SERVICE_ROOT="$service" FAIL_CLONE=1 \
 
 PATH="$bin:$PATH" SERVICE_ROOT="$service" CLONE_CALL="$TMP/clone-call" \
   CLONE_DESTINATION="$TMP/clone-destination" GATE_CALL="$TMP/gate-call" "$HOOK"
-expected_clone="clone --depth 1 --branch main https://github.com/feddericovonwernich/rust-service-workflows.git"
+expected_clone="clone --depth 1 --branch main https://github.com/feddericovonwernich/service-workflows.git"
 grep -Fqx "$expected_clone $(cat "$TMP/clone-destination")" "$TMP/clone-call" ||
   fail 'central clone command changed'
 mapfile -t gate_call < "$TMP/gate-call"
@@ -97,6 +97,6 @@ grep -Fq 'workflow_dispatch:' "$mutation_workflow" ||
 if grep -Eq '^[[:space:]]*(pull_request|push):' "$mutation_workflow"; then
   fail 'generated mutation workflow runs automatically'
 fi
-grep -Fq 'rust-service-workflows/.github/workflows/mutation.yml@main' "$mutation_workflow" ||
+grep -Fq 'service-workflows/.github/workflows/mutation.yml@main' "$mutation_workflow" ||
   fail 'generated mutation workflow does not call central workflow main'
 printf '%s\n' 'template packaging tests passed'
