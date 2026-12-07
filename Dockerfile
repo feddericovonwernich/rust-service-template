@@ -8,7 +8,10 @@ RUN cargo build --locked --release
 
 FROM debian:bookworm-slim
 
-RUN useradd --system --create-home --uid 10001 service
+RUN apt-get update \
+ && apt-get install --yes --no-install-recommends ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --system --create-home --uid 10001 service
 COPY --from=build /service/target/release/rust-template /usr/local/bin/service
 COPY WEBPKI-ROOT-CERTS-LICENSE.txt /usr/share/licenses/webpki-root-certs/CDLA-Permissive-2.0.txt
 
