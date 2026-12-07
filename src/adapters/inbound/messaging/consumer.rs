@@ -63,13 +63,18 @@ where
         let Some(message) = self
             .publisher
             .channel()
-            .basic_get(self.publisher.primary_queue().into(), BasicGetOptions::default())
+            .basic_get(
+                self.publisher.primary_queue().into(),
+                BasicGetOptions::default(),
+            )
             .await?
         else {
             return Ok(false);
         };
         let envelope = outbox_message(&message.delivery.data, &message.delivery.properties)
-            .and_then(|outbound| retry_count(&message.delivery.properties).map(|count| (outbound, count)));
+            .and_then(|outbound| {
+                retry_count(&message.delivery.properties).map(|count| (outbound, count))
+            });
         let (outbound, retry_count) = match envelope {
             Ok(envelope) => envelope,
             Err(_) => {
@@ -102,11 +107,15 @@ where
             message.delivery.ack(BasicAckOptions::default()).await?;
         } else if retry_count < MAX_RETRIES {
             drop(transaction);
-            self.publisher.retry(&outbound, &message.delivery.properties, retry_count + 1).await?;
+            self.publisher
+                .retry(&outbound, &message.delivery.properties, retry_count + 1)
+                .await?;
             message.delivery.ack(BasicAckOptions::default()).await?;
         } else {
             drop(transaction);
-            self.publisher.dead_letter(&outbound, &message.delivery.properties, retry_count).await?;
+            self.publisher
+                .dead_letter(&outbound, &message.delivery.properties, retry_count)
+                .await?;
             message.delivery.ack(BasicAckOptions::default()).await?;
         }
         Ok(true)

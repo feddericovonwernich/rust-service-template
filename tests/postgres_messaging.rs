@@ -1,5 +1,5 @@
-use sqlx::PgPool;
 use service::startup::postgres::{InboxStore, OutboxStore, connect};
+use sqlx::PgPool;
 use testcontainers::{GenericImage, ImageExt, core::WaitFor, runners::AsyncRunner};
 
 async fn database_url() -> (String, testcontainers::ContainerAsync<GenericImage>) {

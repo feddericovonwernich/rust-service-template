@@ -1,3 +1,5 @@
+// {% capture config %}
+
 use std::{env, fmt, net::SocketAddr};
 
 use figment::{
@@ -22,7 +24,9 @@ impl fmt::Display for ConfigError {
             Self::MissingOtlpEndpoint => formatter.write_str("OTLP collector endpoint is required"),
             Self::MissingDatabaseUrl => formatter.write_str("database URL is required"),
             Self::MissingRabbitMqUrl => formatter.write_str("RabbitMQ URL is required"),
-            Self::MissingRabbitMqManagementUrl => formatter.write_str("RabbitMQ management URL is required"),
+            Self::MissingRabbitMqManagementUrl => {
+                formatter.write_str("RabbitMQ management URL is required")
+            }
         }
     }
 }
@@ -92,12 +96,19 @@ impl Config {
             .filter(|url| !url.is_empty())
             .ok_or(ConfigError::MissingRabbitMqUrl)?;
 
-        let rabbitmq_management_url = raw.rabbitmq_management_url
+        let rabbitmq_management_url = raw
+            .rabbitmq_management_url
             .filter(|url| !url.is_empty())
             .ok_or(ConfigError::MissingRabbitMqManagementUrl)?;
-        let service_identity = raw.identity.unwrap_or_else(|| "{{ service_slug }}".to_owned());
-        let event_bindings = raw.event_bindings.unwrap_or_default().split(',')
-            .map(str::trim).filter(|binding| !binding.is_empty()).map(str::to_owned).collect();
+        let service_identity = raw.identity.unwrap_or_else(|| "rust-template".to_owned());
+        let event_bindings = raw
+            .event_bindings
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|binding| !binding.is_empty())
+            .map(str::to_owned)
+            .collect();
 
         Ok(Self {
             bind_address: raw.bind_address,
@@ -115,3 +126,5 @@ impl Config {
 fn default_bind_address() -> SocketAddr {
     "0.0.0.0:8080".parse().expect("valid default bind address")
 }
+
+// {% endcapture %}{% assign identity = service_slug | prepend: '"' | append: '"' %}{{ config | replace: '"rust-template"', identity }}

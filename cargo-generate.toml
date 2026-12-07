@@ -1,5 +1,8 @@
 [template]
 
+[hooks]
+post = ["personalize.rhai"]
+
 [placeholders]
 service_name = { type = "string", prompt = "Service name", regex = "^[a-z][a-z0-9-]*$" }
 service_slug = { type = "string", prompt = "Service slug", regex = "^[a-z][a-z0-9-]*$" }

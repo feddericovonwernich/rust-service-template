@@ -11,8 +11,6 @@ permissions:
 
 jobs:
   publish:
-    # The template's Cargo manifest is unrendered; only generated services can build an image.
-    if: github.repository != 'feddericovonwernich/rust-service-template'
     uses: feddericovonwernich/service-workflows/.github/workflows/publish-image.yml@main # zizmor: ignore[unpinned-uses] Required mutable central workflow.
     permissions:
       contents: read

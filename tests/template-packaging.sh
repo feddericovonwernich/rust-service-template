@@ -16,11 +16,18 @@ liquid_open='{'
 if grep -Fq "$liquid_open$liquid_open" "$ROOT/scripts/verify-template"; then
   fail 'verify-template contains unescaped Liquid syntax that breaks cargo-generate'
 fi
-grep -Fq 'generate-template: true' "$QUALITY_WORKFLOW" ||
-  fail 'quality workflow does not request generated-service checks'
-
-grep -Fqx 'name = "{{ service_slug }}"' "$ROOT/Cargo.lock" ||
-  fail 'Cargo.lock root package name is not templated'
+cargo metadata --no-deps --format-version 1 --locked --manifest-path "$ROOT/Cargo.toml" \
+  > "$TMP/template-metadata.json" || fail 'template Cargo manifest is invalid'
+jq -e '.packages[] | select(.name == "rust-template")' "$TMP/template-metadata.json" >/dev/null ||
+  fail 'template package name is incorrect'
+if grep -Fq 'generate-template: true' "$QUALITY_WORKFLOW"; then
+  fail 'quality workflow does not check the template directly'
+fi
+grep -Fq 'bash tests/template-packaging.sh' "$QUALITY_WORKFLOW" ||
+  fail 'quality workflow omits template packaging checks'
+if grep -Fq "github.repository != 'feddericovonwernich/rust-service-template'" "$ROOT/.github/workflows/publish-image.yml"; then
+  fail 'image workflow skips the template'
+fi
 
 make_fake_git() {
   local bin=$1
@@ -84,12 +91,25 @@ mapfile -t gate_call < "$TMP/gate-call"
 generated_parent="$TMP/generated"
 mkdir -p "$generated_parent"
 cargo generate --path "$ROOT" --destination "$generated_parent" --name inventory-api \
-  --define service_name=inventory-api \
+  --define service_name=inventory-service \
   --define service_slug=inventory-api \
-  --define repository_owner=feddericovonwernich
+  --define repository_owner=example-owner
 generated="$generated_parent/inventory-api"
 cargo metadata --no-deps --format-version 1 --locked --manifest-path "$generated/Cargo.toml" \
   > "$TMP/metadata.json" || fail 'generated service Cargo manifest is invalid'
+jq -e '.packages[] | select(.name == "inventory-api" and .description == "inventory-service" and .repository == "https://github.com/example-owner/inventory-api")' \
+  "$TMP/metadata.json" >/dev/null || fail 'generated package metadata was not personalized'
+grep -Fqx 'name = "inventory-api"' "$generated/Cargo.lock" ||
+  fail 'generated lockfile package name was not personalized'
+grep -Fq '/target/release/inventory-api /usr/local/bin/service' "$generated/Dockerfile" ||
+  fail 'generated image binary was not personalized'
+grep -Fq '"inventory-api".to_owned()' "$generated/src/config.rs" ||
+  fail 'generated default identity was not personalized'
+jq -e '.info.title == "inventory-api"' "$generated/tests/fixtures/openapi/previous.json" >/dev/null ||
+  fail 'generated contract fixture was not personalized'
+if grep -Fq 'generate-template: true' "$generated/.github/workflows/quality.yml"; then
+  fail 'generated service does not use direct root quality checks'
+fi
 mutation_workflow="$generated/.github/workflows/mutation.yml"
 [[ -f $mutation_workflow ]] || fail 'generated service omitted the manual mutation workflow'
 grep -Fq 'workflow_dispatch:' "$mutation_workflow" ||

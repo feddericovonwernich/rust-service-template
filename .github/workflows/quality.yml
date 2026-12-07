@@ -8,10 +8,24 @@ permissions:
   pull-requests: read # The central workflow reads PR files and exception approvals.
 
 jobs:
+  template-packaging:
+    if: github.repository == 'feddericovonwernich/rust-service-template'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          path: service
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: feddericovonwernich/service-workflows
+          ref: main
+          path: central
+          persist-credentials: false
+      - run: central/scripts/run-quality --exec "$GITHUB_WORKSPACE/service" "$RUNNER_TEMP/quality-generated" -- bash tests/template-packaging.sh
+
   central-quality:
     uses: feddericovonwernich/service-workflows/.github/workflows/quality.yml@main # zizmor: ignore[unpinned-uses] Required mutable central workflow.
-    with:
-      generate-template: true
     permissions:
       contents: read
       pull-requests: read # The central workflow reads PR files and exception approvals.
