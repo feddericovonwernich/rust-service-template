@@ -32,7 +32,7 @@ async fn dependencies() -> (
     .await
     .expect("database migrations run");
 
-    let rabbitmq = GenericImage::new("rabbitmq", "4.1-alpine")
+    let rabbitmq = GenericImage::new("rabbitmq", "4.1-management-alpine")
         .with_wait_for(WaitFor::message_on_stdout("Server startup complete"))
         .start()
         .await
@@ -41,7 +41,13 @@ async fn dependencies() -> (
         .get_host_port_ipv4(5672)
         .await
         .expect("RabbitMQ port is mapped");
-    let publisher = RabbitMqPublisher::connect(&format!("amqp://127.0.0.1:{rabbitmq_port}/%2f"))
+    let management_port = rabbitmq.get_host_port_ipv4(15672).await.expect("management port mapped");
+    reqwest::Client::new()
+        .put(format!("http://127.0.0.1:{management_port}/api/policies/%2F/retry"))
+        .basic_auth("guest", Some("guest"))
+        .json(&serde_json::json!({"pattern": "^service\\..*\\.messages\\.retry$", "apply-to": "quorum_queues", "definition": {"dead-letter-strategy": "at-least-once", "overflow": "reject-publish", "dead-letter-exchange": ""}}))
+        .send().await.expect("policy request").error_for_status().expect("policy installed");
+    let publisher = RabbitMqPublisher::connect(&format!("amqp://127.0.0.1:{rabbitmq_port}/%2f"), &format!("http://guest:guest@127.0.0.1:{management_port}"), "health", &[])
         .await
         .expect("RabbitMQ publisher connects");
 
