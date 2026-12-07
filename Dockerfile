@@ -6,16 +6,10 @@ WORKDIR /service
 COPY . .
 RUN cargo build --locked --release
 
-FROM debian:bookworm-slim
-
-RUN apt-get update \
- && apt-get install --yes --no-install-recommends ca-certificates \
- && rm -rf /var/lib/apt/lists/* \
- && useradd --system --create-home --uid 10001 service
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:46bae1955087b0be4992274c775bbc94896c664fad4a45c0ab0cbbb6d4cf47ea
 COPY --from=build /service/target/release/rust-template /usr/local/bin/service
 COPY WEBPKI-ROOT-CERTS-LICENSE.txt /usr/share/licenses/webpki-root-certs/CDLA-Permissive-2.0.txt
 
-USER service
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/service"]
 
