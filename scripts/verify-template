@@ -42,8 +42,9 @@ docker run --detach --name "$postgres" --network "$network" --network-alias post
   --env POSTGRES_USER=service --env POSTGRES_PASSWORD=service --env POSTGRES_DB=service \
   postgres:17.2-alpine >/dev/null
 docker run --detach --name "$rabbitmq" --network "$network" --network-alias rabbitmq \
+  --publish 127.0.0.1::15672 \
   --env RABBITMQ_DEFAULT_USER=service --env RABBITMQ_DEFAULT_PASS=service \
-  rabbitmq:4.1-alpine >/dev/null
+  rabbitmq:4.1-management-alpine >/dev/null
 
 for _ in {1..30}; do
   docker exec "$postgres" pg_isready --username=service --dbname=service >/dev/null 2>&1 && break
@@ -56,11 +57,21 @@ for _ in {1..30}; do
   sleep 1
 done
 docker exec "$rabbitmq" rabbitmq-diagnostics -q ping >/dev/null
+docker exec "$rabbitmq" rabbitmqctl set_policy --apply-to quorum_queues retry \
+  '^service\..*\.messages\.retry$' \
+  '{"dead-letter-exchange":"","dead-letter-strategy":"at-least-once","overflow":"reject-publish"}' >/dev/null
+rabbitmq_management=$(docker port "$rabbitmq" 15672/tcp)
+for _ in {1..30}; do
+  curl --fail --silent --user service:service "http://$rabbitmq_management/api/overview" >/dev/null && break
+  sleep 1
+done
+curl --fail --silent --user service:service "http://$rabbitmq_management/api/overview" >/dev/null
 
 app=$(docker run --detach --name rust-service-template-app-$RANDOM$RANDOM \
   --network "$network" --publish 127.0.0.1::8080 \
   --env SERVICE_DATABASE_URL=postgres://service:service@postgres/service \
   --env SERVICE_RABBITMQ_URL=amqp://service:service@rabbitmq:5672/%2f \
+  --env SERVICE_RABBITMQ_MANAGEMENT_URL=http://service:service@rabbitmq:15672 \
   --env SERVICE_OTLP_ENDPOINT=http://otel-collector:4318/v1/traces \
   "$image")
 app_address=$(docker port "$app" 8080/tcp)

@@ -16,12 +16,16 @@ figment = { version = "=0.10.19", features = ["env", "toml"] }
 opentelemetry = "=0.33.1"
 opentelemetry-otlp = "=0.33.0"
 opentelemetry_sdk = "=0.33.0"
+percent-encoding = "=2.3.2"
 prost = "=0.14.6"
+reqwest = { version = "=0.13.5", features = ["json"] }
 serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.149"
 sqlx = { version = "=0.9.1", default-features = false, features = ["macros", "migrate", "postgres", "runtime-tokio"] }
 lapin = "=4.13.0"
-tokio = { version = "=1.54.1", features = ["macros", "net", "rt-multi-thread", "signal", "time"] }
+tokio = { version = "=1.54.1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 utoipa = { version = "=6.0.0", features = ["axum_extras"] }
+uuid = { version = "=1.29.3", features = ["v4"] }
 
 [build-dependencies]
 prost-build = "=0.14.6"
@@ -30,7 +34,6 @@ protoc-bin-vendored = "=3.3.0"
 [dev-dependencies]
 testcontainers = "=0.28.0"
 tower = "=0.5.3"
-serde_json = "=1.0.149"
 [package.metadata.rust-service-template.runtime-pins]
 axum = "0.8.9"
 figment = "0.10.19"

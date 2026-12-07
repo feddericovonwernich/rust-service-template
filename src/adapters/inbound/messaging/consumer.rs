@@ -6,10 +6,10 @@ use sqlx::{PgConnection, PgPool};
 use crate::startup::{
     message_handler::{IncomingMessage, MessageHandler, MessageUnitOfWork},
     postgres::InboxStore,
-    rabbitmq::{PRIMARY_QUEUE, RabbitMqError, RabbitMqPublisher, outbox_message, retry_count},
+    rabbitmq::{RabbitMqError, RabbitMqPublisher, outbox_message, retry_count},
 };
 
-const MAX_RETRIES: u8 = 3;
+const MAX_RETRIES: u32 = 3;
 
 pub trait PostgresUnitOfWorkFactory {
     type UnitOfWork<'transaction>: MessageUnitOfWork;
@@ -32,12 +32,15 @@ where
 {
     pub async fn connect(
         url: &str,
+        management_url: &str,
+        identity: &str,
+        bindings: &[String],
         pool: PgPool,
         unit_of_work_factory: Factory,
     ) -> Result<Self, RabbitMqError> {
         Ok(Self {
             pool,
-            publisher: RabbitMqPublisher::connect(url).await?,
+            publisher: RabbitMqPublisher::connect(url, management_url, identity, bindings).await?,
             unit_of_work_factory,
         })
     }
@@ -60,13 +63,15 @@ where
         let Some(message) = self
             .publisher
             .channel()
-            .basic_get(PRIMARY_QUEUE.into(), BasicGetOptions::default())
+            .basic_get(self.publisher.primary_queue().into(), BasicGetOptions::default())
             .await?
         else {
             return Ok(false);
         };
-        let outbound = match outbox_message(&message.delivery.data, &message.delivery.properties) {
-            Ok(message) => message,
+        let envelope = outbox_message(&message.delivery.data, &message.delivery.properties)
+            .and_then(|outbound| retry_count(&message.delivery.properties).map(|count| (outbound, count)));
+        let (outbound, retry_count) = match envelope {
+            Ok(envelope) => envelope,
             Err(_) => {
                 self.publisher
                     .dead_letter_raw(&message.delivery.data, &message.delivery.properties)
@@ -75,7 +80,6 @@ where
                 return Ok(true);
             }
         };
-        let retry_count = retry_count(&message.delivery.properties);
         let incoming = IncomingMessage {
             message_id: outbound.message_id.clone(),
             topic: outbound.topic.clone(),
@@ -98,11 +102,11 @@ where
             message.delivery.ack(BasicAckOptions::default()).await?;
         } else if retry_count < MAX_RETRIES {
             drop(transaction);
-            self.publisher.retry(&outbound, retry_count + 1).await?;
+            self.publisher.retry(&outbound, &message.delivery.properties, retry_count + 1).await?;
             message.delivery.ack(BasicAckOptions::default()).await?;
         } else {
             drop(transaction);
-            self.publisher.dead_letter(&outbound, retry_count).await?;
+            self.publisher.dead_letter(&outbound, &message.delivery.properties, retry_count).await?;
             message.delivery.ack(BasicAckOptions::default()).await?;
         }
         Ok(true)
