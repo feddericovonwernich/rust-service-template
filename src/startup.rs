@@ -38,7 +38,13 @@ pub fn router(pool: PgPool, publisher: rabbitmq::RabbitMqPublisher) -> Router {
 pub async fn serve(config: Config, telemetry: Telemetry) -> Result<(), Box<dyn Error>> {
     let result = async {
         let pool = postgres::connect(&config.database_url).await?;
-        let publisher = rabbitmq::RabbitMqPublisher::connect(&config.rabbitmq_url, &config.rabbitmq_management_url, &config.service_identity, &config.event_bindings).await?;
+        let publisher = rabbitmq::RabbitMqPublisher::connect(
+            &config.rabbitmq_url,
+            &config.rabbitmq_management_url,
+            &config.service_identity,
+            &config.event_bindings,
+        )
+        .await?;
         let listener = tokio::net::TcpListener::bind(config.bind_address).await?;
         let app = router(pool.clone(), publisher.clone());
         let http = async move {
@@ -75,10 +81,22 @@ where
 {
     let result = async {
         let pool = postgres::connect(&config.database_url).await?;
-        let publisher = rabbitmq::RabbitMqPublisher::connect(&config.rabbitmq_url, &config.rabbitmq_management_url, &config.service_identity, &config.event_bindings).await?;
-        let consumer =
-            RabbitMqConsumer::connect(&config.rabbitmq_url, &config.rabbitmq_management_url, &config.service_identity, &config.event_bindings, pool.clone(), unit_of_work_factory)
-                .await?;
+        let publisher = rabbitmq::RabbitMqPublisher::connect(
+            &config.rabbitmq_url,
+            &config.rabbitmq_management_url,
+            &config.service_identity,
+            &config.event_bindings,
+        )
+        .await?;
+        let consumer = RabbitMqConsumer::connect(
+            &config.rabbitmq_url,
+            &config.rabbitmq_management_url,
+            &config.service_identity,
+            &config.event_bindings,
+            pool.clone(),
+            unit_of_work_factory,
+        )
+        .await?;
         let listener = tokio::net::TcpListener::bind(config.bind_address).await?;
         let app = router(pool.clone(), publisher.clone());
         let http = async move {
@@ -100,7 +118,13 @@ where
 }
 
 pub async fn redrive_dead_letters(config: &Config) -> Result<usize, Box<dyn Error>> {
-    let publisher = rabbitmq::RabbitMqPublisher::connect(&config.rabbitmq_url, &config.rabbitmq_management_url, &config.service_identity, &config.event_bindings).await?;
+    let publisher = rabbitmq::RabbitMqPublisher::connect(
+        &config.rabbitmq_url,
+        &config.rabbitmq_management_url,
+        &config.service_identity,
+        &config.event_bindings,
+    )
+    .await?;
     Ok(publisher.redrive_dead_letters().await?)
 }
 

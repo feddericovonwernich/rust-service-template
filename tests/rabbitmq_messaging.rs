@@ -10,7 +10,6 @@ use std::{
     },
 };
 
-use sqlx::{PgConnection, PgPool};
 use service::startup::{
     message_handler::{IncomingMessage, MessageHandler, MessageUnitOfWork},
     messaging::{PostgresUnitOfWorkFactory, RabbitMqConsumer},
@@ -18,6 +17,7 @@ use service::startup::{
     postgres::{OutboxStore, connect},
     rabbitmq::RabbitMqPublisher,
 };
+use sqlx::{PgConnection, PgPool};
 use testcontainers::{GenericImage, ImageExt, core::WaitFor, runners::AsyncRunner};
 
 const RABBITMQ_IMAGE: &str = "rabbitmq";
@@ -64,21 +64,27 @@ async fn rabbitmq_url() -> (String, String, testcontainers::ContainerAsync<Gener
         .await
         .expect("RabbitMQ port is mapped");
 
-    let management_port = container.get_host_port_ipv4(15672).await.expect("management port mapped");
+    let management_port = container
+        .get_host_port_ipv4(15672)
+        .await
+        .expect("management port mapped");
     let management = format!("http://guest:guest@127.0.0.1:{management_port}");
     reqwest::Client::new()
         .put(format!("http://127.0.0.1:{management_port}/api/policies/%2F/retry"))
         .basic_auth("guest", Some("guest"))
         .json(&serde_json::json!({"pattern": "^service\\..*\\.messages\\.retry$", "apply-to": "quorum_queues", "definition": {"dead-letter-strategy": "at-least-once", "overflow": "reject-publish", "dead-letter-exchange": ""}}))
         .send().await.expect("policy request").error_for_status().expect("policy installed");
-    (format!("amqp://127.0.0.1:{port}/%2f"), management, container)
+    (
+        format!("amqp://127.0.0.1:{port}/%2f"),
+        management,
+        container,
+    )
 }
 
 async fn open_rabbitmq_channel(url: &str) -> (lapin::Connection, lapin::Channel) {
-    let connection =
-        lapin::Connection::connect(url, lapin::ConnectionProperties::default())
-            .await
-            .expect("RabbitMQ test connection opens");
+    let connection = lapin::Connection::connect(url, lapin::ConnectionProperties::default())
+        .await
+        .expect("RabbitMQ test connection opens");
     let channel = connection
         .create_channel()
         .await
@@ -118,7 +124,6 @@ impl OutboxDispatcher for RejectingDispatcher {
         async { Err(RejectedPublish) }
     }
 }
-
 
 #[derive(Debug)]
 struct HandlerError;
@@ -273,18 +278,26 @@ async fn inbox_count(pool: &PgPool) -> i64 {
         .expect("inbox count is available")
 }
 
-async fn consume_when_ready<H>(consumer: &RabbitMqConsumer<DomainEffectUnitOfWorkFactory>, handler: &H)
-where
+async fn consume_when_ready<H>(
+    consumer: &RabbitMqConsumer<DomainEffectUnitOfWorkFactory>,
+    handler: &H,
+) where
     for<'transaction> H: MessageHandler<DomainEffectUnitOfWork<'transaction>>,
 {
     tokio::time::timeout(std::time::Duration::from_secs(15), async {
         loop {
-            if consumer.consume_one(handler).await.expect("delivery is processed") {
+            if consumer
+                .consume_one(handler)
+                .await
+                .expect("delivery is processed")
+            {
                 return;
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
-    }).await.expect("delivery arrives before timeout");
+    })
+    .await
+    .expect("delivery arrives before timeout");
 }
 
 #[tokio::test]
@@ -303,8 +316,12 @@ async fn invalid_service_identities_are_rejected_before_connecting() {
 async fn event_is_copied_to_distinct_bound_services_with_unchanged_metadata() {
     let _slot = TEST_SLOTS.acquire().await.expect("test slot available");
     let (url, management, _rabbitmq) = rabbitmq_url().await;
-    let first = RabbitMqPublisher::connect(&url, &management, "test", &["orders.*".into()]).await.unwrap();
-    let _second = RabbitMqPublisher::connect(&url, &management, "other", &["orders.#".into()]).await.unwrap();
+    let first = RabbitMqPublisher::connect(&url, &management, "test", &["orders.*".into()])
+        .await
+        .unwrap();
+    let _second = RabbitMqPublisher::connect(&url, &management, "other", &["orders.#".into()])
+        .await
+        .unwrap();
     let message = OutboxMessage {
         message_id: "binary-event".into(),
         topic: "orders.created".into(),
@@ -313,12 +330,37 @@ async fn event_is_copied_to_distinct_bound_services_with_unchanged_metadata() {
     first.dispatch(message.clone()).await.unwrap();
     let (_connection, channel) = open_rabbitmq_channel(&url).await;
     for queue in ["service.test.messages", "service.other.messages"] {
-        let delivery = channel.basic_get(queue.into(), lapin::options::BasicGetOptions::default())
-            .await.unwrap().unwrap();
+        let delivery = channel
+            .basic_get(queue.into(), lapin::options::BasicGetOptions::default())
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(delivery.delivery.data, message.payload);
-        assert_eq!(delivery.delivery.properties.message_id().as_ref().unwrap().as_str(), "binary-event");
-        assert_eq!(delivery.delivery.properties.kind().as_ref().unwrap().as_str(), "orders.created");
-        delivery.delivery.ack(lapin::options::BasicAckOptions::default()).await.unwrap();
+        assert_eq!(
+            delivery
+                .delivery
+                .properties
+                .message_id()
+                .as_ref()
+                .unwrap()
+                .as_str(),
+            "binary-event"
+        );
+        assert_eq!(
+            delivery
+                .delivery
+                .properties
+                .kind()
+                .as_ref()
+                .unwrap()
+                .as_str(),
+            "orders.created"
+        );
+        delivery
+            .delivery
+            .ack(lapin::options::BasicAckOptions::default())
+            .await
+            .unwrap();
     }
 }
 
@@ -327,10 +369,26 @@ async fn outbox_rejects_oversized_metadata_before_persisting() {
     let _slot = TEST_SLOTS.acquire().await.expect("test slot available");
     let (pool, _database) = pool().await;
     let mut transaction = pool.begin().await.unwrap();
-    assert!(OutboxStore::persist(&mut transaction, &"é".repeat(128), "orders", b"payload").await.is_err());
-    assert!(OutboxStore::persist(&mut transaction, "id", "", b"payload").await.is_err());
-    assert!(OutboxStore::persist(&mut transaction, "id", "orders.*", b"payload").await.is_err());
-    assert!(OutboxStore::persist(&mut transaction, "id", "orders.#", b"payload").await.is_err());
+    assert!(
+        OutboxStore::persist(&mut transaction, &"é".repeat(128), "orders", b"payload")
+            .await
+            .is_err()
+    );
+    assert!(
+        OutboxStore::persist(&mut transaction, "id", "", b"payload")
+            .await
+            .is_err()
+    );
+    assert!(
+        OutboxStore::persist(&mut transaction, "id", "orders.*", b"payload")
+            .await
+            .is_err()
+    );
+    assert!(
+        OutboxStore::persist(&mut transaction, "id", "orders.#", b"payload")
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]
@@ -338,9 +396,19 @@ async fn unsafe_retry_policy_prevents_connection() {
     let _slot = TEST_SLOTS.acquire().await.expect("test slot available");
     let (url, management, _rabbitmq) = rabbitmq_url().await;
     let endpoint = management.replace("guest:guest@", "");
-    reqwest::Client::new().delete(format!("{endpoint}/api/policies/%2F/retry"))
-        .basic_auth("guest", Some("guest")).send().await.unwrap().error_for_status().unwrap();
-    assert!(RabbitMqPublisher::connect(&url, &management, "test", &bindings()).await.is_err());
+    reqwest::Client::new()
+        .delete(format!("{endpoint}/api/policies/%2F/retry"))
+        .basic_auth("guest", Some("guest"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert!(
+        RabbitMqPublisher::connect(&url, &management, "test", &bindings())
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]
@@ -348,35 +416,94 @@ async fn management_from_another_broker_is_rejected_without_exposing_credentials
     let _slot = TEST_SLOTS.acquire().await.expect("test slot available");
     let (url, _management, _rabbitmq) = rabbitmq_url().await;
     let (other_url, other_management, _other_rabbitmq) = rabbitmq_url().await;
-    let _other_publisher = RabbitMqPublisher::connect(&other_url, &other_management, "test", &bindings()).await.unwrap();
-    let error = match RabbitMqPublisher::connect(&url, &other_management, "test", &bindings()).await {
+    let _other_publisher =
+        RabbitMqPublisher::connect(&other_url, &other_management, "test", &bindings())
+            .await
+            .unwrap();
+    let error = match RabbitMqPublisher::connect(&url, &other_management, "test", &bindings()).await
+    {
         Ok(_) => panic!("different broker accepted"),
         Err(error) => error,
     };
     assert!(!error.to_string().contains(&other_management));
     assert!(!error.to_string().contains("guest"));
     let (_connection, channel) = open_rabbitmq_channel(&url).await;
-    assert!(channel.queue_declare(PRIMARY_QUEUE.into(), lapin::options::QueueDeclareOptions { passive: true, ..Default::default() }, lapin::types::FieldTable::default()).await.is_err());
+    assert!(
+        channel
+            .queue_declare(
+                PRIMARY_QUEUE.into(),
+                lapin::options::QueueDeclareOptions {
+                    passive: true,
+                    ..Default::default()
+                },
+                lapin::types::FieldTable::default()
+            )
+            .await
+            .is_err()
+    );
     let (_connection, channel) = open_rabbitmq_channel(&url).await;
-    assert!(channel.exchange_declare("service.events".into(), lapin::ExchangeKind::Topic, lapin::options::ExchangeDeclareOptions { passive: true, ..Default::default() }, lapin::types::FieldTable::default()).await.is_err());
+    assert!(
+        channel
+            .exchange_declare(
+                "service.events".into(),
+                lapin::ExchangeKind::Topic,
+                lapin::options::ExchangeDeclareOptions {
+                    passive: true,
+                    ..Default::default()
+                },
+                lapin::types::FieldTable::default()
+            )
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]
 async fn stale_binding_fails_startup_without_removing_old_subscription() {
     let _slot = TEST_SLOTS.acquire().await.expect("test slot available");
     let (url, management, _rabbitmq) = rabbitmq_url().await;
-    let publisher = RabbitMqPublisher::connect(&url, &management, "test", &bindings()).await.unwrap();
-    let error = match RabbitMqPublisher::connect(&url, &management, "test", &["new.event".into()]).await {
-        Ok(_) => panic!("stale binding accepted"),
-        Err(error) => error,
-    };
+    let publisher = RabbitMqPublisher::connect(&url, &management, "test", &bindings())
+        .await
+        .unwrap();
+    let error =
+        match RabbitMqPublisher::connect(&url, &management, "test", &["new.event".into()]).await {
+            Ok(_) => panic!("stale binding accepted"),
+            Err(error) => error,
+        };
     assert!(error.to_string().contains("stale event bindings"));
-    assert!(publisher.dispatch(OutboxMessage { message_id: "must-not-route".into(), topic: "new.event".into(), payload: vec![1] }).await.is_err());
-    publisher.dispatch(OutboxMessage { message_id: "still-routed".into(), topic: "orders".into(), payload: vec![255] }).await.unwrap();
+    assert!(
+        publisher
+            .dispatch(OutboxMessage {
+                message_id: "must-not-route".into(),
+                topic: "new.event".into(),
+                payload: vec![1]
+            })
+            .await
+            .is_err()
+    );
+    publisher
+        .dispatch(OutboxMessage {
+            message_id: "still-routed".into(),
+            topic: "orders".into(),
+            payload: vec![255],
+        })
+        .await
+        .unwrap();
     let (_connection, channel) = open_rabbitmq_channel(&url).await;
-    let delivery = channel.basic_get(PRIMARY_QUEUE.into(), lapin::options::BasicGetOptions::default()).await.unwrap().unwrap();
+    let delivery = channel
+        .basic_get(
+            PRIMARY_QUEUE.into(),
+            lapin::options::BasicGetOptions::default(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(delivery.delivery.data, [255]);
-    delivery.delivery.ack(lapin::options::BasicAckOptions::default()).await.unwrap();
+    delivery
+        .delivery
+        .ack(lapin::options::BasicAckOptions::default())
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -384,21 +511,71 @@ async fn malformed_retry_header_is_quarantined_with_other_headers_intact() {
     let _slot = TEST_SLOTS.acquire().await.expect("test slot available");
     let (pool, _database) = pool().await;
     let (url, management, _rabbitmq) = rabbitmq_url().await;
-    let publisher = RabbitMqPublisher::connect(&url, &management, "test", &bindings()).await.unwrap();
-    let consumer = RabbitMqConsumer::connect(&url, &management, "test", &bindings(), pool, DomainEffectUnitOfWorkFactory).await.unwrap();
+    let publisher = RabbitMqPublisher::connect(&url, &management, "test", &bindings())
+        .await
+        .unwrap();
+    let consumer = RabbitMqConsumer::connect(
+        &url,
+        &management,
+        "test",
+        &bindings(),
+        pool,
+        DomainEffectUnitOfWorkFactory,
+    )
+    .await
+    .unwrap();
     let (_connection, channel) = open_rabbitmq_channel(&url).await;
-    channel.confirm_select(lapin::options::ConfirmSelectOptions::default()).await.expect("publisher confirms enabled");
+    channel
+        .confirm_select(lapin::options::ConfirmSelectOptions::default())
+        .await
+        .expect("publisher confirms enabled");
     let mut headers = lapin::types::FieldTable::default();
-    headers.insert("x-service-retry-count".into(), lapin::types::AMQPValue::LongString("bad".into()));
-    headers.insert("trace-id".into(), lapin::types::AMQPValue::LongString("trace".into()));
-    assert!(channel.basic_publish("".into(), PRIMARY_QUEUE.into(), lapin::options::BasicPublishOptions::default(), &[0, 255], lapin::BasicProperties::default().with_message_id("id".into()).with_type("orders".into()).with_headers(headers.clone())).await.unwrap().await.unwrap().is_ack());
+    headers.insert(
+        "x-service-retry-count".into(),
+        lapin::types::AMQPValue::LongString("bad".into()),
+    );
+    headers.insert(
+        "trace-id".into(),
+        lapin::types::AMQPValue::LongString("trace".into()),
+    );
+    assert!(
+        channel
+            .basic_publish(
+                "".into(),
+                PRIMARY_QUEUE.into(),
+                lapin::options::BasicPublishOptions::default(),
+                &[0, 255],
+                lapin::BasicProperties::default()
+                    .with_message_id("id".into())
+                    .with_type("orders".into())
+                    .with_headers(headers.clone())
+            )
+            .await
+            .unwrap()
+            .await
+            .unwrap()
+            .is_ack()
+    );
     let handler = CountingHandler::new(0);
     assert!(consumer.consume_one(&handler).await.unwrap());
     assert_eq!(handler.attempts.load(Ordering::SeqCst), 0);
-    let dead = channel.basic_get(DEAD_QUEUE.into(), lapin::options::BasicGetOptions::default()).await.unwrap().unwrap();
+    let dead = channel
+        .basic_get(
+            DEAD_QUEUE.into(),
+            lapin::options::BasicGetOptions::default(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(dead.delivery.data, [0, 255]);
-    assert_eq!(dead.delivery.properties.headers().as_ref().unwrap(), &headers);
-    dead.delivery.ack(lapin::options::BasicAckOptions::default()).await.unwrap();
+    assert_eq!(
+        dead.delivery.properties.headers().as_ref().unwrap(),
+        &headers
+    );
+    dead.delivery
+        .ack(lapin::options::BasicAckOptions::default())
+        .await
+        .unwrap();
     assert_eq!(publisher.dead_letter_count().await.unwrap(), 0);
 }
 
@@ -407,39 +584,155 @@ async fn dead_letters_do_not_inherit_per_message_expiration() {
     let _slot = TEST_SLOTS.acquire().await.expect("test slot available");
     let (pool, _database) = pool().await;
     let (url, management, _rabbitmq) = rabbitmq_url().await;
-    let _publisher = RabbitMqPublisher::connect(&url, &management, "test", &bindings()).await.unwrap();
-    let consumer = RabbitMqConsumer::connect(&url, &management, "test", &bindings(), pool, DomainEffectUnitOfWorkFactory).await.unwrap();
+    let _publisher = RabbitMqPublisher::connect(&url, &management, "test", &bindings())
+        .await
+        .unwrap();
+    let consumer = RabbitMqConsumer::connect(
+        &url,
+        &management,
+        "test",
+        &bindings(),
+        pool,
+        DomainEffectUnitOfWorkFactory,
+    )
+    .await
+    .unwrap();
     let (_connection, channel) = open_rabbitmq_channel(&url).await;
-    channel.confirm_select(lapin::options::ConfirmSelectOptions::default()).await.unwrap();
+    channel
+        .confirm_select(lapin::options::ConfirmSelectOptions::default())
+        .await
+        .unwrap();
     for (id, count) in [
-        ("malformed-expiration", lapin::types::AMQPValue::LongString("bad".into())),
+        (
+            "malformed-expiration",
+            lapin::types::AMQPValue::LongString("bad".into()),
+        ),
         ("terminal-expiration", lapin::types::AMQPValue::LongUInt(3)),
     ] {
         let mut headers = lapin::types::FieldTable::default();
         headers.insert("x-service-retry-count".into(), count);
-        headers.insert("trace-id".into(), lapin::types::AMQPValue::LongString("trace".into()));
-        let properties = lapin::BasicProperties::default().with_message_id(id.into()).with_type("orders".into())
-            .with_content_type("application/protobuf".into()).with_priority(4).with_timestamp(42)
-            .with_correlation_id("correlation".into()).with_expiration("3000".into()).with_headers(headers);
-        assert!(channel.basic_publish("".into(), PRIMARY_QUEUE.into(), lapin::options::BasicPublishOptions::default(), &[0, 255], properties).await.unwrap().await.unwrap().is_ack());
-        assert!(consumer.consume_one(&CountingHandler::new(usize::MAX)).await.unwrap());
+        headers.insert(
+            "trace-id".into(),
+            lapin::types::AMQPValue::LongString("trace".into()),
+        );
+        let properties = lapin::BasicProperties::default()
+            .with_message_id(id.into())
+            .with_type("orders".into())
+            .with_content_type("application/protobuf".into())
+            .with_priority(4)
+            .with_timestamp(42)
+            .with_correlation_id("correlation".into())
+            .with_expiration("3000".into())
+            .with_headers(headers);
+        assert!(
+            channel
+                .basic_publish(
+                    "".into(),
+                    PRIMARY_QUEUE.into(),
+                    lapin::options::BasicPublishOptions::default(),
+                    &[0, 255],
+                    properties
+                )
+                .await
+                .unwrap()
+                .await
+                .unwrap()
+                .is_ack()
+        );
+        assert!(
+            consumer
+                .consume_one(&CountingHandler::new(usize::MAX))
+                .await
+                .unwrap()
+        );
     }
     // Wait beyond the original publisher's TTL to prove both confirmed DLQ copies survive.
     tokio::time::sleep(std::time::Duration::from_millis(3_200)).await;
     for id in ["malformed-expiration", "terminal-expiration"] {
-        let message = channel.basic_get(DEAD_QUEUE.into(), lapin::options::BasicGetOptions::default()).await.unwrap().unwrap();
+        let message = channel
+            .basic_get(
+                DEAD_QUEUE.into(),
+                lapin::options::BasicGetOptions::default(),
+            )
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(message.delivery.data, [0, 255]);
-        assert_eq!(message.delivery.properties.message_id().as_ref().unwrap().as_str(), id);
-        assert_eq!(message.delivery.properties.kind().as_ref().unwrap().as_str(), "orders");
-        assert_eq!(message.delivery.properties.correlation_id().as_ref().unwrap().as_str(), "correlation");
-        assert_eq!(message.delivery.properties.content_type().as_ref().unwrap().as_str(), "application/protobuf");
+        assert_eq!(
+            message
+                .delivery
+                .properties
+                .message_id()
+                .as_ref()
+                .unwrap()
+                .as_str(),
+            id
+        );
+        assert_eq!(
+            message
+                .delivery
+                .properties
+                .kind()
+                .as_ref()
+                .unwrap()
+                .as_str(),
+            "orders"
+        );
+        assert_eq!(
+            message
+                .delivery
+                .properties
+                .correlation_id()
+                .as_ref()
+                .unwrap()
+                .as_str(),
+            "correlation"
+        );
+        assert_eq!(
+            message
+                .delivery
+                .properties
+                .content_type()
+                .as_ref()
+                .unwrap()
+                .as_str(),
+            "application/protobuf"
+        );
         assert_eq!(*message.delivery.properties.priority(), Some(4));
         assert_eq!(*message.delivery.properties.timestamp(), Some(42));
         assert!(message.delivery.properties.expiration().is_none());
-        assert_eq!(message.delivery.properties.headers().as_ref().unwrap().inner().get(&lapin::types::ShortString::from("trace-id")), Some(&lapin::types::AMQPValue::LongString("trace".into())));
-        let expected_count = if id == "malformed-expiration" { lapin::types::AMQPValue::LongString("bad".into()) } else { lapin::types::AMQPValue::LongUInt(3) };
-        assert_eq!(message.delivery.properties.headers().as_ref().unwrap().inner().get(&lapin::types::ShortString::from("x-service-retry-count")), Some(&expected_count));
-        message.delivery.ack(lapin::options::BasicAckOptions::default()).await.unwrap();
+        assert_eq!(
+            message
+                .delivery
+                .properties
+                .headers()
+                .as_ref()
+                .unwrap()
+                .inner()
+                .get(&lapin::types::ShortString::from("trace-id")),
+            Some(&lapin::types::AMQPValue::LongString("trace".into()))
+        );
+        let expected_count = if id == "malformed-expiration" {
+            lapin::types::AMQPValue::LongString("bad".into())
+        } else {
+            lapin::types::AMQPValue::LongUInt(3)
+        };
+        assert_eq!(
+            message
+                .delivery
+                .properties
+                .headers()
+                .as_ref()
+                .unwrap()
+                .inner()
+                .get(&lapin::types::ShortString::from("x-service-retry-count")),
+            Some(&expected_count)
+        );
+        message
+            .delivery
+            .ack(lapin::options::BasicAckOptions::default())
+            .await
+            .unwrap();
     }
 }
 
@@ -448,21 +741,84 @@ async fn signed_retry_header_is_incremented_without_losing_application_headers()
     let _slot = TEST_SLOTS.acquire().await.expect("test slot available");
     let (pool, _database) = pool().await;
     let (url, management, _rabbitmq) = rabbitmq_url().await;
-    let _publisher = RabbitMqPublisher::connect(&url, &management, "test", &bindings()).await.unwrap();
-    let consumer = RabbitMqConsumer::connect(&url, &management, "test", &bindings(), pool, DomainEffectUnitOfWorkFactory).await.unwrap();
+    let _publisher = RabbitMqPublisher::connect(&url, &management, "test", &bindings())
+        .await
+        .unwrap();
+    let consumer = RabbitMqConsumer::connect(
+        &url,
+        &management,
+        "test",
+        &bindings(),
+        pool,
+        DomainEffectUnitOfWorkFactory,
+    )
+    .await
+    .unwrap();
     let (_connection, channel) = open_rabbitmq_channel(&url).await;
-    channel.confirm_select(lapin::options::ConfirmSelectOptions::default()).await.expect("publisher confirms enabled");
+    channel
+        .confirm_select(lapin::options::ConfirmSelectOptions::default())
+        .await
+        .expect("publisher confirms enabled");
     let mut headers = lapin::types::FieldTable::default();
-    headers.insert("x-service-retry-count".into(), lapin::types::AMQPValue::ShortShortInt(1));
-    headers.insert("trace-id".into(), lapin::types::AMQPValue::LongString("trace".into()));
-    assert!(channel.basic_publish("".into(), PRIMARY_QUEUE.into(), lapin::options::BasicPublishOptions::default(), &[0, 255], lapin::BasicProperties::default().with_message_id("id".into()).with_type("orders".into()).with_headers(headers)).await.unwrap().await.unwrap().is_ack());
-    assert!(consumer.consume_one(&CountingHandler::new(usize::MAX)).await.unwrap());
-    let retry = channel.basic_get("service.test.messages.retry".into(), lapin::options::BasicGetOptions::default()).await.unwrap().unwrap();
+    headers.insert(
+        "x-service-retry-count".into(),
+        lapin::types::AMQPValue::ShortShortInt(1),
+    );
+    headers.insert(
+        "trace-id".into(),
+        lapin::types::AMQPValue::LongString("trace".into()),
+    );
+    assert!(
+        channel
+            .basic_publish(
+                "".into(),
+                PRIMARY_QUEUE.into(),
+                lapin::options::BasicPublishOptions::default(),
+                &[0, 255],
+                lapin::BasicProperties::default()
+                    .with_message_id("id".into())
+                    .with_type("orders".into())
+                    .with_headers(headers)
+            )
+            .await
+            .unwrap()
+            .await
+            .unwrap()
+            .is_ack()
+    );
+    assert!(
+        consumer
+            .consume_one(&CountingHandler::new(usize::MAX))
+            .await
+            .unwrap()
+    );
+    let retry = channel
+        .basic_get(
+            "service.test.messages.retry".into(),
+            lapin::options::BasicGetOptions::default(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
     let headers = retry.delivery.properties.headers().as_ref().unwrap();
-    assert_eq!(headers.inner().get(&lapin::types::ShortString::from("x-service-retry-count")), Some(&lapin::types::AMQPValue::LongUInt(2)));
-    assert_eq!(headers.inner().get(&lapin::types::ShortString::from("trace-id")), Some(&lapin::types::AMQPValue::LongString("trace".into())));
+    assert_eq!(
+        headers
+            .inner()
+            .get(&lapin::types::ShortString::from("x-service-retry-count")),
+        Some(&lapin::types::AMQPValue::LongUInt(2))
+    );
+    assert_eq!(
+        headers
+            .inner()
+            .get(&lapin::types::ShortString::from("trace-id")),
+        Some(&lapin::types::AMQPValue::LongString("trace".into()))
+    );
     assert_eq!(retry.delivery.data, [0, 255]);
-    retry.delivery.ack(lapin::options::BasicAckOptions::default()).await.unwrap();
+    retry
+        .delivery
+        .ack(lapin::options::BasicAckOptions::default())
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -514,45 +870,131 @@ async fn policy_downgrade_after_retry_confirmation_leaves_original_unacknowledge
         }
     }));
     let proxy = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let publisher = RabbitMqPublisher::connect(&url, &proxy_url, "test", &bindings()).await.unwrap();
-    let consumer = RabbitMqConsumer::connect(&url, &proxy_url, "test", &bindings(), pool.clone(), DomainEffectUnitOfWorkFactory).await.unwrap();
+    let publisher = RabbitMqPublisher::connect(&url, &proxy_url, "test", &bindings())
+        .await
+        .unwrap();
+    let consumer = RabbitMqConsumer::connect(
+        &url,
+        &proxy_url,
+        "test",
+        &bindings(),
+        pool.clone(),
+        DomainEffectUnitOfWorkFactory,
+    )
+    .await
+    .unwrap();
     let (_connection, channel) = open_rabbitmq_channel(&url).await;
-    channel.confirm_select(lapin::options::ConfirmSelectOptions::default()).await.unwrap();
+    channel
+        .confirm_select(lapin::options::ConfirmSelectOptions::default())
+        .await
+        .unwrap();
     let mut headers = lapin::types::FieldTable::default();
-    headers.insert("trace-id".into(), lapin::types::AMQPValue::LongString("trace".into()));
-    assert!(channel.basic_publish("".into(), PRIMARY_QUEUE.into(), lapin::options::BasicPublishOptions::default(), &[0, 255], lapin::BasicProperties::default().with_message_id("policy-race".into()).with_type("orders".into()).with_headers(headers.clone())).await.unwrap().await.unwrap().is_ack());
+    headers.insert(
+        "trace-id".into(),
+        lapin::types::AMQPValue::LongString("trace".into()),
+    );
+    assert!(
+        channel
+            .basic_publish(
+                "".into(),
+                PRIMARY_QUEUE.into(),
+                lapin::options::BasicPublishOptions::default(),
+                &[0, 255],
+                lapin::BasicProperties::default()
+                    .with_message_id("policy-race".into())
+                    .with_type("orders".into())
+                    .with_headers(headers.clone())
+            )
+            .await
+            .unwrap()
+            .await
+            .unwrap()
+            .is_ack()
+    );
     armed.store(true, Ordering::SeqCst);
-    assert!(consumer.consume_one(&CountingHandler::new(usize::MAX)).await.is_err());
+    assert!(
+        consumer
+            .consume_one(&CountingHandler::new(usize::MAX))
+            .await
+            .is_err()
+    );
     assert_eq!(checks.load(Ordering::SeqCst), 2);
     assert_eq!(inbox_count(&pool).await, 0);
     tokio::time::timeout(std::time::Duration::from_secs(15), async {
         loop {
-            let queue: serde_json::Value = client.get(format!("{endpoint}/api/queues/%2F/service.test.messages.retry"))
-                .basic_auth("guest", Some("guest")).send().await.unwrap().json().await.unwrap();
+            let queue: serde_json::Value = client
+                .get(format!(
+                    "{endpoint}/api/queues/%2F/service.test.messages.retry"
+                ))
+                .basic_auth("guest", Some("guest"))
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
             if queue["effective_policy_definition"]["dead-letter-strategy"] == "at-most-once" {
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
-    }).await.expect("broker policy downgrade becomes effective");
+    })
+    .await
+    .expect("broker policy downgrade becomes effective");
     drop(consumer);
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
-            if let Some(message) = channel.basic_get(PRIMARY_QUEUE.into(), lapin::options::BasicGetOptions::default()).await.unwrap() {
+            if let Some(message) = channel
+                .basic_get(
+                    PRIMARY_QUEUE.into(),
+                    lapin::options::BasicGetOptions::default(),
+                )
+                .await
+                .unwrap()
+            {
                 let redelivered = message.delivery.redelivered;
                 if redelivered {
                     assert_eq!(message.delivery.data, [0, 255]);
-                    assert_eq!(message.delivery.properties.message_id().as_ref().unwrap().as_str(), "policy-race");
-                    assert_eq!(message.delivery.properties.kind().as_ref().unwrap().as_str(), "orders");
-                    assert_eq!(message.delivery.properties.headers().as_ref().unwrap(), &headers);
+                    assert_eq!(
+                        message
+                            .delivery
+                            .properties
+                            .message_id()
+                            .as_ref()
+                            .unwrap()
+                            .as_str(),
+                        "policy-race"
+                    );
+                    assert_eq!(
+                        message
+                            .delivery
+                            .properties
+                            .kind()
+                            .as_ref()
+                            .unwrap()
+                            .as_str(),
+                        "orders"
+                    );
+                    assert_eq!(
+                        message.delivery.properties.headers().as_ref().unwrap(),
+                        &headers
+                    );
                 }
-                message.delivery.ack(lapin::options::BasicAckOptions::default()).await.unwrap();
-                if redelivered { break; }
+                message
+                    .delivery
+                    .ack(lapin::options::BasicAckOptions::default())
+                    .await
+                    .unwrap();
+                if redelivered {
+                    break;
+                }
             } else {
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             }
         }
-    }).await.expect("unacknowledged original is requeued");
+    })
+    .await
+    .expect("unacknowledged original is requeued");
     drop(publisher);
     proxy.abort();
 }
@@ -708,9 +1150,16 @@ async fn non_utf8_payload_round_trips_through_outbox_delivery_retry_and_dead_let
     );
     transaction.commit().await.expect("sent state commits");
 
-    let consumer = RabbitMqConsumer::connect(&rabbitmq_url, &management_url, "test", &bindings(), pool, DomainEffectUnitOfWorkFactory)
-        .await
-        .expect("consumer connects");
+    let consumer = RabbitMqConsumer::connect(
+        &rabbitmq_url,
+        &management_url,
+        "test",
+        &bindings(),
+        pool,
+        DomainEffectUnitOfWorkFactory,
+    )
+    .await
+    .expect("consumer connects");
     let failing_handler = PayloadHandler::failing();
     for _ in 0..4 {
         consume_when_ready(&consumer, &failing_handler).await;
@@ -771,10 +1220,16 @@ async fn duplicate_delivery_invokes_the_handler_once() {
     let publisher = RabbitMqPublisher::connect(&rabbitmq_url, &management_url, "test", &bindings())
         .await
         .expect("publisher connects");
-    let consumer =
-        RabbitMqConsumer::connect(&rabbitmq_url, &management_url, "test", &bindings(), pool.clone(), DomainEffectUnitOfWorkFactory)
-            .await
-            .expect("consumer connects");
+    let consumer = RabbitMqConsumer::connect(
+        &rabbitmq_url,
+        &management_url,
+        "test",
+        &bindings(),
+        pool.clone(),
+        DomainEffectUnitOfWorkFactory,
+    )
+    .await
+    .expect("consumer connects");
     let handler = CountingHandler::new(0);
     let message = OutboxMessage {
         message_id: "duplicate-delivery".to_owned(),
@@ -815,10 +1270,16 @@ async fn transient_failure_is_retried_before_the_message_is_acknowledged() {
     let publisher = RabbitMqPublisher::connect(&rabbitmq_url, &management_url, "test", &bindings())
         .await
         .expect("publisher connects");
-    let consumer =
-        RabbitMqConsumer::connect(&rabbitmq_url, &management_url, "test", &bindings(), pool.clone(), DomainEffectUnitOfWorkFactory)
-            .await
-            .expect("consumer connects");
+    let consumer = RabbitMqConsumer::connect(
+        &rabbitmq_url,
+        &management_url,
+        "test",
+        &bindings(),
+        pool.clone(),
+        DomainEffectUnitOfWorkFactory,
+    )
+    .await
+    .expect("consumer connects");
     let handler = CountingHandler::new(1);
 
     publisher
@@ -856,9 +1317,16 @@ async fn terminal_failure_routes_the_message_to_the_durable_dead_letter_queue() 
     let publisher = RabbitMqPublisher::connect(&rabbitmq_url, &management_url, "test", &bindings())
         .await
         .expect("publisher connects");
-    let consumer = RabbitMqConsumer::connect(&rabbitmq_url, &management_url, "test", &bindings(), pool, DomainEffectUnitOfWorkFactory)
-        .await
-        .expect("consumer connects");
+    let consumer = RabbitMqConsumer::connect(
+        &rabbitmq_url,
+        &management_url,
+        "test",
+        &bindings(),
+        pool,
+        DomainEffectUnitOfWorkFactory,
+    )
+    .await
+    .expect("consumer connects");
     let handler = CountingHandler::new(usize::MAX);
 
     publisher
@@ -891,10 +1359,16 @@ async fn redrive_preserves_message_identity_and_returns_the_message_to_idempoten
     let publisher = RabbitMqPublisher::connect(&rabbitmq_url, &management_url, "test", &bindings())
         .await
         .expect("publisher connects");
-    let consumer =
-        RabbitMqConsumer::connect(&rabbitmq_url, &management_url, "test", &bindings(), pool.clone(), DomainEffectUnitOfWorkFactory)
-            .await
-            .expect("consumer connects");
+    let consumer = RabbitMqConsumer::connect(
+        &rabbitmq_url,
+        &management_url,
+        "test",
+        &bindings(),
+        pool.clone(),
+        DomainEffectUnitOfWorkFactory,
+    )
+    .await
+    .expect("consumer connects");
     let failing_handler = CountingHandler::new(usize::MAX);
 
     publisher
@@ -978,10 +1452,16 @@ async fn handler_effect_and_inbox_claim_commit_or_roll_back_together() {
     let publisher = RabbitMqPublisher::connect(&rabbitmq_url, &management_url, "test", &bindings())
         .await
         .expect("RabbitMQ connects");
-    let consumer =
-        RabbitMqConsumer::connect(&rabbitmq_url, &management_url, "test", &bindings(), pool.clone(), DomainEffectUnitOfWorkFactory)
-            .await
-            .expect("consumer connects");
+    let consumer = RabbitMqConsumer::connect(
+        &rabbitmq_url,
+        &management_url,
+        "test",
+        &bindings(),
+        pool.clone(),
+        DomainEffectUnitOfWorkFactory,
+    )
+    .await
+    .expect("consumer connects");
 
     publisher
         .dispatch(OutboxMessage {
@@ -1015,7 +1495,12 @@ async fn handler_effect_and_inbox_claim_commit_or_roll_back_together() {
         .await
         .expect("message is published");
     // The earlier failed delivery has now been retried and committed.
-    assert!(consumer.consume_one(&handler).await.expect("successful handler is processed"));
+    assert!(
+        consumer
+            .consume_one(&handler)
+            .await
+            .expect("successful handler is processed")
+    );
     publisher
         .dispatch(OutboxMessage {
             message_id: "atomic-commit".into(),
@@ -1024,7 +1509,12 @@ async fn handler_effect_and_inbox_claim_commit_or_roll_back_together() {
         })
         .await
         .expect("duplicate is published");
-    assert!(consumer.consume_one(&handler).await.expect("duplicate is processed"));
+    assert!(
+        consumer
+            .consume_one(&handler)
+            .await
+            .expect("duplicate is processed")
+    );
     assert_eq!(inbox_count(&pool).await, 2);
     assert_eq!(domain_effect_count(&pool).await, 2);
 }
@@ -1037,9 +1527,16 @@ async fn malformed_message_is_confirmed_to_dead_letter_before_acknowledgement() 
     let publisher = RabbitMqPublisher::connect(&rabbitmq_url, &management_url, "test", &bindings())
         .await
         .expect("RabbitMQ connects");
-    let consumer = RabbitMqConsumer::connect(&rabbitmq_url, &management_url, "test", &bindings(), pool, DomainEffectUnitOfWorkFactory)
-        .await
-        .expect("consumer connects");
+    let consumer = RabbitMqConsumer::connect(
+        &rabbitmq_url,
+        &management_url,
+        "test",
+        &bindings(),
+        pool,
+        DomainEffectUnitOfWorkFactory,
+    )
+    .await
+    .expect("consumer connects");
 
     let (_connection, channel) = open_rabbitmq_channel(&rabbitmq_url).await;
     channel
@@ -1118,10 +1615,16 @@ async fn confirmed_publish_then_rollback_is_recovered_and_idempotent() {
         .await
         .expect("recovery commits sent state");
 
-    let consumer =
-        RabbitMqConsumer::connect(&rabbitmq_url, &management_url, "test", &bindings(), pool.clone(), DomainEffectUnitOfWorkFactory)
-            .await
-            .expect("consumer connects");
+    let consumer = RabbitMqConsumer::connect(
+        &rabbitmq_url,
+        &management_url,
+        "test",
+        &bindings(),
+        pool.clone(),
+        DomainEffectUnitOfWorkFactory,
+    )
+    .await
+    .expect("consumer connects");
     let handler = EffectHandler {
         fail_after_effect: false,
     };
@@ -1152,10 +1655,16 @@ async fn consumer_loop_runs_the_injected_handler() {
     let publisher = RabbitMqPublisher::connect(&rabbitmq_url, &management_url, "test", &bindings())
         .await
         .expect("RabbitMQ connects");
-    let consumer =
-        RabbitMqConsumer::connect(&rabbitmq_url, &management_url, "test", &bindings(), pool.clone(), DomainEffectUnitOfWorkFactory)
-            .await
-            .expect("consumer connects");
+    let consumer = RabbitMqConsumer::connect(
+        &rabbitmq_url,
+        &management_url,
+        "test",
+        &bindings(),
+        pool.clone(),
+        DomainEffectUnitOfWorkFactory,
+    )
+    .await
+    .expect("consumer connects");
     publisher
         .dispatch(OutboxMessage {
             message_id: "loop-injected-handler".into(),
@@ -1182,10 +1691,7 @@ async fn consumer_loop_runs_the_injected_handler() {
 }
 
 fn service_command() -> Command {
-    let mut command = Command::new(env!(concat!(
-        "CARGO_BIN_EXE_",
-        env!("CARGO_PKG_NAME")
-    )));
+    let mut command = Command::new(env!(concat!("CARGO_BIN_EXE_", env!("CARGO_PKG_NAME"))));
     for (key, _) in env::vars_os() {
         if key.to_string_lossy().starts_with("OTEL_") {
             command.env_remove(key);
@@ -1199,19 +1705,19 @@ async fn redrive_cli_succeeds_when_the_dead_letter_queue_is_empty() {
     let _slot = TEST_SLOTS.acquire().await.expect("test slot available");
     let (rabbitmq_url, management_url, _rabbitmq) = rabbitmq_url().await;
     let output = service_command()
-    .arg("--redrive-dead-letters")
-    .env("SERVICE_PROFILE", "production")
-    .env("SERVICE_OTLP_ENDPOINT", "http://127.0.0.1:4318/v1/traces")
-    .env(
-        "SERVICE_DATABASE_URL",
-        "postgres://unused:unused@127.0.0.1:1/service",
-    )
-    .env("SERVICE_RABBITMQ_URL", rabbitmq_url)
-    .env("SERVICE_RABBITMQ_MANAGEMENT_URL", management_url)
-    .env("SERVICE_IDENTITY", "test")
-    .env("SERVICE_BIND_ADDRESS", "127.0.0.1:0")
-    .output()
-    .expect("redrive command starts");
+        .arg("--redrive-dead-letters")
+        .env("SERVICE_PROFILE", "production")
+        .env("SERVICE_OTLP_ENDPOINT", "http://127.0.0.1:4318/v1/traces")
+        .env(
+            "SERVICE_DATABASE_URL",
+            "postgres://unused:unused@127.0.0.1:1/service",
+        )
+        .env("SERVICE_RABBITMQ_URL", rabbitmq_url)
+        .env("SERVICE_RABBITMQ_MANAGEMENT_URL", management_url)
+        .env("SERVICE_IDENTITY", "test")
+        .env("SERVICE_BIND_ADDRESS", "127.0.0.1:0")
+        .output()
+        .expect("redrive command starts");
 
     assert!(
         output.status.success(),
@@ -1223,16 +1729,19 @@ async fn redrive_cli_succeeds_when_the_dead_letter_queue_is_empty() {
 #[test]
 fn service_cli_exits_when_postgres_is_unavailable() {
     let output = service_command()
-    .env("SERVICE_PROFILE", "production")
-    .env("SERVICE_OTLP_ENDPOINT", "http://127.0.0.1:4318/v1/traces")
-    .env(
-        "SERVICE_DATABASE_URL",
-        "postgres://unused:unused@127.0.0.1:1/service?connect_timeout=1",
-    )
-    .env("SERVICE_RABBITMQ_URL", "amqp://guest:guest@127.0.0.1:5672/%2f")
-    .env("SERVICE_BIND_ADDRESS", "127.0.0.1:0")
-    .output()
-    .expect("service command starts");
+        .env("SERVICE_PROFILE", "production")
+        .env("SERVICE_OTLP_ENDPOINT", "http://127.0.0.1:4318/v1/traces")
+        .env(
+            "SERVICE_DATABASE_URL",
+            "postgres://unused:unused@127.0.0.1:1/service?connect_timeout=1",
+        )
+        .env(
+            "SERVICE_RABBITMQ_URL",
+            "amqp://guest:guest@127.0.0.1:5672/%2f",
+        )
+        .env("SERVICE_BIND_ADDRESS", "127.0.0.1:0")
+        .output()
+        .expect("service command starts");
 
     assert!(
         !output.status.success(),

@@ -15,7 +15,7 @@ cargo generate --path /path/to/rust-service-template --name inventory-api \
   --define repository_owner=feddericovonwernich
 ```
 
-The generated directory is a standalone Cargo package; use its committed lockfile for Cargo commands.
+The checkout is directly buildable as `rust-template` with `cargo build --locked`. The generated directory is a standalone Cargo package with personalized package metadata, lockfile, and default messaging identity.
 
 ## Messaging operations
 
@@ -51,11 +51,11 @@ Run the local template verifier with:
 scripts/verify-template
 ```
 
-It generates a fresh fixture, runs the central quality gate, builds the image, scans it with Trivy, produces an SPDX SBOM with Syft, and checks that the image remains running.
+It runs the central quality gate on the template checkout, builds its image, scans it with Trivy, produces an SPDX SBOM with Syft, and checks readiness against PostgreSQL and RabbitMQ.
 
 
 ## Project documents
 
 - [`docs/DESIGN.md`](docs/DESIGN.md) — approved architecture and service conventions.
 
-The template uses the public reusable workflows in [`feddericovonwernich/service-workflows`](https://github.com/feddericovonwernich/service-workflows). This repository is scaffolding only; business workflows and UI are out of scope.
+The template uses the public reusable workflows in [`feddericovonwernich/service-workflows`](https://github.com/feddericovonwernich/service-workflows). Business workflows and UI are out of scope.

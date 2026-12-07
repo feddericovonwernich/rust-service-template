@@ -12,8 +12,16 @@ impl OutboxStore {
         topic: &str,
         payload: &[u8],
     ) -> Result<(), sqlx::Error> {
-        if message_id.is_empty() || message_id.len() > 255 || message_id.contains('\0') || topic.is_empty() || topic.len() > 255 || topic.bytes().any(|c| matches!(c, b'\0' | b'*' | b'#')) {
-            return Err(sqlx::Error::InvalidArgument("invalid message ID or event type".into()));
+        if message_id.is_empty()
+            || message_id.len() > 255
+            || message_id.contains('\0')
+            || topic.is_empty()
+            || topic.len() > 255
+            || topic.bytes().any(|c| matches!(c, b'\0' | b'*' | b'#'))
+        {
+            return Err(sqlx::Error::InvalidArgument(
+                "invalid message ID or event type".into(),
+            ));
         }
         sqlx::query("INSERT INTO outbox_messages (message_id, topic, payload) VALUES ($1, $2, $3)")
             .bind(message_id)
